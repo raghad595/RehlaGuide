@@ -60,3 +60,6 @@ desktop.ini
 # ---------------------------------------------------------------- Logs
 *.log
 logs/
+
+# Browser automation artifacts (screenshots, snapshots)
+.playwright-mcp/
