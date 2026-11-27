@@ -12,6 +12,7 @@ Guardrails applied to every LLM answer (falls back to the deterministic answer o
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import List, Optional, Tuple
@@ -374,3 +375,120 @@ def _none_answer(lang: str) -> str:
     return ("عذرًا، لم أجد هذا المعلم في قاعدة معارف RehlaGuide. تغطي RehlaGuide حاليًا معالم مُتحققًا منها "
             "في القاهرة والجيزة والإسكندرية والأقصر وأسوان وجنوب سيناء والفيوم وسيوة (مطروح) والبحر الأحمر. "
             "جرّب السؤال عن أحدها، مثل أهرامات الجيزة أو معبد الكرنك أو معابد أبو سمبل.")
+
+
+# --------------------------------------------------------------------------- itinerary summaries
+# The schedule is computed by app/services/itinerary_service.py. The LLM may only PHRASE it:
+# any clock time or money amount in its text must already exist in the itinerary, otherwise
+# the deterministic summary is used.
+ITINERARY_SYSTEM_PROMPT = """You are RehlaGuide, a warm, concise Egyptian travel assistant.
+You are given a finished itinerary as JSON. Write a short friendly summary (max ~180 words) in the
+language given in <user_language> ("en" English, "ar" Modern Standard Arabic).
+STRICT RULES:
+- Do NOT change, add or compute any time, duration, price, distance or opening hour. Copy times
+  exactly as they appear in the JSON (HH:MM). Never invent sites that are not in the JSON.
+- Mention each day with its stops in order and their start-end times.
+- If <changes> is present, start by explaining those changes in one or two sentences.
+- Do not mention ticket prices unless they appear in the JSON.
+"""
+
+_CLOCK_RE = re.compile(r"\b([01]?\d|2[0-3])[:.]([0-5]\d)\b")
+_MONEY_RE = re.compile(r"(?:egp|e£|\$)\s?(\d[\d,.]*)|(\d[\d,.]*)\s?(?:egp|جنيه|pounds?)", re.IGNORECASE)
+
+
+def _num(raw: str) -> str:
+    """'1,570' / '1570.0' / '445.50' -> canonical '1570' / '445.5' for comparison."""
+    try:
+        v = float(raw.replace(",", "").rstrip("."))
+    except ValueError:
+        return raw
+    return str(int(v)) if v == int(v) else str(v)
+
+
+def _itinerary_facts(itin) -> tuple:
+    times, money = set(), set()
+    blob = itin.model_dump_json()
+    for h, m in _CLOCK_RE.findall(blob):
+        times.add(f"{int(h):02d}:{m}")
+    for a, b in _MONEY_RE.findall(blob):
+        money.add(_num(a or b))
+    return times, money
+
+
+def itinerary_guardrails(text: str, itin, lang: str) -> Optional[str]:
+    if not text or (lang == "ar" and not ARABIC_RE.search(text)):
+        return None
+    times, money = _itinerary_facts(itin)
+    for h, m in _CLOCK_RE.findall(text):
+        if f"{int(h):02d}:{m}" not in times:
+            return None
+    for a, b in _MONEY_RE.findall(text):
+        if _num(a or b) not in money:
+            return None
+    names = {s.name_en for d in itin.days for s in d.stops} | {s.name_ar for d in itin.days for s in d.stops}
+    if names and not any(n and n in text for n in names):
+        return None
+    return text
+
+
+def deterministic_itinerary_summary(itin, changes: Optional[str] = None) -> str:
+    en = itin.language == "en"
+    lines: List[str] = []
+    if changes:
+        lines.append(("**What changed:** " if en else "**ما الذي تغيّر:** ") + changes)
+        lines.append("")
+    n_days = len(itin.days)
+    city = itin.destination_city
+    pace_ar = {"relaxed": "مريحة", "moderate": "متوسطة", "packed": "مكثفة"}[itin.pace]
+    days_ar = {1: "يوم واحد", 2: "يومين"}.get(n_days, f"{n_days} أيام")   # Arabic dual / plural
+    lines.append(
+        f"Here is your {n_days}-day {itin.pace} plan for {city}, built only from RehlaGuide's verified sites:"
+        if en else f"إليك خطتك لمدة {days_ar} في {city} بوتيرة {pace_ar}، مبنية فقط على المعالم المُتحقق منها:")
+    for d in itin.days:
+        lines.append("")
+        lines.append(f"**{d.day_title}**")
+        if not d.stops:
+            lines.append("- " + (d.unscheduled_notes or ("Free day." if en else "يوم حر.")))
+        entries = []   # (start "HH:MM", text) so breaks appear in time order between stops
+        for s in d.stops:
+            name = s.name_en if en else s.name_ar
+            travel = ""
+            if s.transit_from_prev_minutes:
+                travel = (f" (after ~{s.transit_from_prev_minutes} min transfer)" if en
+                          else f" (بعد تنقل ~{s.transit_from_prev_minutes} دقيقة)")
+            entries.append((s.start_time, f"- {s.start_time}–{s.end_time} {name}{travel} · {s.applicable_ticket_price}"))
+        for b in d.break_windows:
+            entries.append((b[:5], f"- {b}"))
+        lines.extend(text for _, text in sorted(entries, key=lambda e: e[0]))
+    if itin.overflow_suggestions:
+        lines.append("")
+        lines.append(("Didn't fit, but worth considering: " if en else "لم يتسع لها الجدول ويمكنك التفكير فيها: ")
+                     + ("; ".join(s.split(" (")[0] for s in itin.overflow_suggestions[:4])))
+    lines.append("")
+    lines.append("Hours and prices come from our verified data (see each stop's source)."
+                 if en else "المواعيد والأسعار من بياناتنا المُتحقق منها (راجع مصدر كل محطة).")
+    return "\n".join(lines)
+
+
+def summarize_itinerary(itin, changes: Optional[str] = None) -> Tuple[str, str]:
+    """Returns (summary_text, provider_used). Times/prices are never generated by the LLM."""
+    fallback = deterministic_itinerary_summary(itin, changes)
+    payload = itin.model_dump(include={"destination_city", "pace", "visitor_group", "days", "overflow_suggestions"})
+    for d in payload["days"]:
+        for s in d["stops"]:
+            for k in ("latitude", "longitude", "selection_reason", "source_url", "last_verified_at"):
+                s.pop(k, None)
+    prompt = (f"<user_language>{itin.language}</user_language>\n"
+              + (f"<changes>{changes}</changes>\n" if changes else "")
+              + f"<itinerary_json>{json.dumps(payload, ensure_ascii=False, default=str)}</itinerary_json>")
+    for provider in provider_chain():
+        try:
+            text = _call_provider(provider, ITINERARY_SYSTEM_PROMPT, prompt).strip()
+        except Exception as exc:
+            log.warning("LLM provider %s failed for itinerary summary (%s)", provider, type(exc).__name__)
+            continue
+        checked = itinerary_guardrails(text, itin, itin.language)
+        if checked:
+            return checked, provider
+        log.warning("itinerary summary from %s failed guardrails (time/price/name check)", provider)
+    return fallback, "deterministic"
