@@ -1,5 +1,5 @@
 from datetime import date, datetime, timezone
-from typing import Optional, List, Dict
+from typing import Any, Optional, List, Dict
 from sqlmodel import SQLModel, Field, Relationship, Column, JSON
 
 class Attraction(SQLModel, table=True):
@@ -116,6 +116,35 @@ class TravelerProfile(SQLModel, table=True):
     interests: List[str] = Field(default=[], sa_column=Column(JSON))
     pace: Optional[str] = None
     budget: Optional[str] = None
+    updated_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class SavedTripPlace(SQLModel, table=True):
+    """Attractions saved to a traveler's persistent trip list."""
+    __tablename__ = "saved_trip_places"
+
+    session_id: str = Field(foreign_key="conversation_sessions.session_id", primary_key=True)
+    attraction_id: str = Field(foreign_key="attractions.attraction_id", primary_key=True)
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class ActiveItinerary(SQLModel, table=True):
+    """Latest generated itinerary per anonymous traveler session."""
+    __tablename__ = "active_itineraries"
+
+    session_id: str = Field(foreign_key="conversation_sessions.session_id", primary_key=True)
+    itinerary_id: str = Field(index=True)
+    destination_city: str
+    trip_days: int
+    start_date: date
+    start_time: str
+    pace: str
+    visitor_group: str
+    language: str = "en"
+    travelers: int
+    budget_limit_egp: Optional[float] = None
+    attraction_ids_json: List[str] = Field(default=[], sa_column=Column(JSON))
+    itinerary_json: Dict[str, Any] = Field(default={}, sa_column=Column(JSON))
     updated_at: datetime = Field(default_factory=_utcnow, index=True)
 
 

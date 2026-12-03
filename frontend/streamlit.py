@@ -6,6 +6,7 @@ import base64
 import html
 import os
 import uuid
+from datetime import date, time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
@@ -23,8 +24,10 @@ from streamlit_folium import st_folium
 
 from app.db.database import engine, init_db
 from app.models import Attraction, AnalyticsEvent
-from app.schemas import ChatRequest, TravelerProfileUpdate
-from app.services import analytics_service, conversation_service
+from app.schemas import (
+    ChatRequest, ItineraryGenerateRequest, ItineraryReplanRequest, TravelerProfileUpdate,
+)
+from app.services import analytics_service, conversation_service, itinerary_service
 from app.services.attraction_service import load_details
 PHOTO_DIR = ROOT / "ui_ux_photos"
 PHOTO_MAP = {
@@ -131,7 +134,7 @@ def inject_styles() -> None:
         html, body, [class*="css"] { font-family: 'DM Sans', sans-serif; }
         .stApp { background: #f7faff; color: var(--ink); }
         .block-container { max-width: 1480px; padding: 1rem 2rem 3rem; }
-        header[data-testid="stHeader"] { background: rgba(255,255,255,.94); }
+        header[data-testid="stHeader"] { display: none; }
         div[data-testid="stToolbar"] { display: none; }
         [data-testid="stSidebar"] { background: #f4f8fd; }
         h1, h2, h3, h4 { color: var(--navy); font-family: 'Playfair Display', serif; }
@@ -178,6 +181,7 @@ def inject_styles() -> None:
         .footer h2, .footer p { color:white; }
         div.stButton > button { border-radius:.65rem; border:1px solid #b9d0ec; color:var(--navy); font-weight:600; }
         div.stButton > button[kind="primary"] { background:var(--navy); color:#fff; border-color:var(--navy); }
+        div.stButton > button[kind="primary"] span { color:#fff !important; }
         div[data-testid="stMetric"] { background:white; border:1px solid var(--line); padding:1rem; border-radius:1rem; }
         </style>
         """,
@@ -277,6 +281,21 @@ def load_attractions() -> List[Dict[str, Any]]:
         ]
 
 
+def toggle_trip_place(attraction_id: str, place_name: str) -> None:
+    """Keep the card and details-dialog trip controls in sync with persistent storage."""
+    session_id = st.session_state.conversation_session_id
+    selected = attraction_id in st.session_state.trip_ids
+    with Session(engine) as session:
+        if selected:
+            itinerary_service.remove_place(session, session_id, attraction_id)
+            st.session_state.trip_ids.discard(attraction_id)
+            st.toast(f"Removed {place_name} from My trip")
+        else:
+            itinerary_service.save_place(session, session_id, attraction_id)
+            st.session_state.trip_ids.add(attraction_id)
+            st.toast(f"Added {place_name} to My trip")
+
+
 def place_card(place: Dict[str, Any]) -> None:
     status = "verified" if place.get("is_open", True) else "unverified"
     status_label = "✓ Open" if status == "verified" else "! Closed"
@@ -297,14 +316,9 @@ def place_card(place: Dict[str, Any]) -> None:
                 show_attraction_details(place["id"])
         with b:
             selected = place["id"] in st.session_state.trip_ids
-            label = "Remove from trip" if selected else "Add to trip"
+            label = "Remove from My trip" if selected else "Add to My trip"
             if st.button(label, key=f"trip_{place['id']}", width="stretch", type="primary"):
-                if selected:
-                    st.session_state.trip_ids.discard(place["id"])
-                    st.toast(f"Removed {place['name_en']} from your trip")
-                else:
-                    st.session_state.trip_ids.add(place["id"])
-                    st.toast(f"Added {place['name_en']} to your trip")
+                toggle_trip_place(place["id"], place["name_en"])
                 st.rerun()
 
 
@@ -335,9 +349,11 @@ def show_attraction_details(attraction_id: str) -> None:
             st.write(f"{ticket.ticket_type}: locals {ticket.price_for_locals_raw}; visitors {ticket.price_for_foreigners_raw}")
     else:
         st.caption("No ticket-price record is available.")
-    if st.button("Add to trip", icon=":material/add:", key=f"dialog_add_{attraction_id}"):
-        st.session_state.trip_ids.add(attraction_id)
-        st.toast("Added to your trip")
+    selected = attraction_id in st.session_state.trip_ids
+    action_label = "Remove from My trip" if selected else "Add to My trip"
+    action_icon = ":material/remove:" if selected else ":material/add:"
+    if st.button(action_label, icon=action_icon, key=f"dialog_trip_{attraction_id}"):
+        toggle_trip_place(attraction_id, detail.name_en)
         st.rerun()
 
 
@@ -366,12 +382,22 @@ def home_page() -> None:
     left, right = st.columns([1.4, 1])
     with left:
         st.markdown("### Tell RehlaGuide about your dream trip")
-        prompt = st.text_input("Dream trip", placeholder="e.g. Plan a 3-day trip to Cairo with pyramids and local food", label_visibility="collapsed")
-        if st.button("✈ Start planning your trip", type="primary"):
-            st.session_state.page = "Planner"
-            if prompt:
-                st.session_state.pending_prompt = prompt
-            st.rerun()
+        prompt = st.text_input(
+            "Dream trip", placeholder="e.g. Plan a 3-day trip to Cairo with pyramids and local food",
+            label_visibility="collapsed", key="home_dream_trip",
+        )
+        start_col, ask_col = st.columns(2)
+        with start_col:
+            if st.button("Start planning your trip", type="primary", width="stretch", icon=":material/map:"):
+                st.session_state.page = "Trip" if st.session_state.trip_ids else "Explore"
+                st.rerun()
+        with ask_col:
+            if st.button("Ask the assistant", width="stretch", icon=":material/chat:"):
+                if prompt.strip():
+                    st.session_state.pending_prompt = prompt.strip()
+                    st.session_state.page = "Planner"
+                    st.rerun()
+                st.info("Describe your trip above, then ask the assistant.")
     with right:
         st.markdown('<div class="trust-box"><b>Reliable information</b><br><span>Verified operational details are clearly separated from supplementary historical information.</span></div>', unsafe_allow_html=True)
     category_row()
@@ -395,7 +421,7 @@ def map_view(places: List[Dict[str, Any]], height: int = 450) -> None:
         st.info("No mapped places match the current filters.")
         return
     center = [sum(p["lat"] for p in places) / len(places), sum(p["lon"] for p in places) / len(places)]
-    fmap = folium.Map(location=center, zoom_start=5, tiles="CartoDB positron")
+    fmap = folium.Map(location=center, zoom_start=5, tiles="OpenStreetMap")
     for place in places:
         color = "green" if place.get("is_open", True) else "orange"
         folium.Marker([place["lat"], place["lon"]], tooltip=place["name_en"], popup=f"{place['name_en']} · {place['city']}", icon=folium.Icon(color=color, icon="info-sign")).add_to(fmap)
@@ -532,10 +558,10 @@ def planner_page() -> None:
     with left:
         st.markdown("### Plan your trip")
         destination = st.selectbox("Destination", ["Cairo", "Giza", "Luxor", "Alexandria", "Aswan", "Fayoum", "South Sinai", "Red Sea"], key="planner_destination")
-        duration = st.slider("Duration", 1, 14, 3, key="planner_duration")
-        travelers = st.number_input("Travelers", 1, 20, 2, key="planner_travelers")
-        interests = st.multiselect("Interests", ["History", "Museums", "Local food", "Cafés", "Beaches", "Nature", "Shopping"], ["History"], key="planner_interests")
-        pace = st.select_slider("Pace", options=["Relaxed", "Moderate", "Packed"], value="Moderate", key="planner_pace")
+        duration = st.slider("Duration", min_value=1, max_value=14, key="planner_duration")
+        travelers = st.number_input("Travelers", min_value=1, max_value=20, key="planner_travelers")
+        interests = st.multiselect("Interests", ["History", "Museums", "Local food", "Cafés", "Beaches", "Nature", "Shopping"], key="planner_interests")
+        pace = st.select_slider("Pace", options=["Relaxed", "Moderate", "Packed"], key="planner_pace")
         budget = st.selectbox("Budget", ["Low", "Medium", "High"], key="planner_budget")
         st.warning("Itinerary generation is not implemented yet. These preferences can guide attraction questions, but they do not create a schedule or calculate a trip budget.")
         if st.button("Save preferences", icon=":material/bookmark:", width="stretch", key="save_planner_profile"):
@@ -577,7 +603,12 @@ def planner_page() -> None:
 
 
 def trip_page() -> None:
-    hero("My trip", "Save places you want to explore. You can review their verified details here.", "planner", "YOUR SAVED PLACES")
+    hero("My trip", "Save places, build a day-by-day schedule, and replan when your plans change.", "planner", "YOUR SAVED PLACES")
+    session_id = st.session_state.conversation_session_id
+    with Session(engine) as session:
+        saved_ids = itinerary_service.list_saved_places(session, session_id)
+        active_itinerary = itinerary_service.get_active(session, session_id)
+    st.session_state.trip_ids = set(saved_ids)
     places_by_id = {p["id"]: p for p in load_attractions()}
     selected = [places_by_id[aid] for aid in sorted(st.session_state.trip_ids) if aid in places_by_id]
     if not selected:
@@ -586,7 +617,7 @@ def trip_page() -> None:
             st.session_state.page = "Explore"
             st.rerun()
         return
-    st.caption(f"{len(selected)} saved place{'s' if len(selected) != 1 else ''} · This is a saved list, not a scheduled itinerary.")
+    st.caption(f"{len(selected)} saved place{'s' if len(selected) != 1 else ''} · Saved to this conversation so they remain after a refresh.")
     for place in selected:
         with st.container(border=True):
             left, middle, right = st.columns([3, 2, 1])
@@ -598,12 +629,97 @@ def trip_page() -> None:
                     show_attraction_details(place["id"])
             with right:
                 if st.button("Remove", key=f"trip_remove_{place['id']}", icon=":material/close:"):
+                    with Session(engine) as session:
+                        itinerary_service.remove_place(session, session_id, place["id"])
                     st.session_state.trip_ids.discard(place["id"])
                     st.rerun()
     if st.button("Clear saved places", icon=":material/delete:"):
+        with Session(engine) as session:
+            for place in selected:
+                itinerary_service.remove_place(session, session_id, place["id"])
         st.session_state.trip_ids.clear()
         st.rerun()
-    st.warning("A day-by-day itinerary, travel times, opening-hour scheduling, and budget totals need the unfinished itinerary backend.")
+    st.markdown("### Build your itinerary")
+    cities = sorted({place["city"] for place in selected})
+    default_city = st.session_state.get("planner_destination", cities[0])
+    if default_city not in cities:
+        default_city = cities[0]
+    with st.form("generate_itinerary_form"):
+        destination = st.selectbox("Destination city", cities, index=cities.index(default_city))
+        day_count = st.slider("Trip days", min_value=1, max_value=14, value=int(st.session_state.get("planner_duration", 1)))
+        start_date = st.date_input("First day", value=date.today())
+        start_time = st.time_input("Start time", value=time(9, 0), format="24h")
+        pace = st.selectbox("Daily pace", ["relaxed", "moderate", "packed"], index=1)
+        visitor_group = st.selectbox("Ticket pricing", ["foreigners", "locals"])
+        travelers = st.number_input("Travelers", min_value=1, max_value=20, value=int(st.session_state.get("planner_travelers", 2)))
+        budget_limit = st.number_input("Optional ticket budget limit (EGP)", min_value=0.0, value=0.0, step=500.0)
+        build = st.form_submit_button("Generate day-by-day plan", type="primary", width="stretch")
+    other_city_places = [place for place in selected if place["city"].casefold() != destination.casefold()]
+    if other_city_places:
+        groups: Dict[str, List[str]] = {}
+        for place in other_city_places:
+            groups.setdefault(place["city"], []).append(place["name_en"])
+        excluded = " · ".join(f"{city}: {', '.join(names)}" for city, names in groups.items())
+        st.info(
+            f"This itinerary covers {destination} only. These saved places in other cities are not included: {excluded}. "
+            "Generate a separate plan for each city; multi-city routing and intercity travel planning are not supported yet."
+        )
+    if build:
+        city_ids = [place["id"] for place in selected if place["city"].casefold() == destination.casefold()]
+        request = ItineraryGenerateRequest(
+            session_id=session_id, destination_city=destination, trip_days=day_count,
+            start_date=start_date, start_time=start_time, pace=pace,
+            visitor_group=visitor_group, travelers=int(travelers), attraction_ids=city_ids,
+            budget_limit_egp=budget_limit or None,
+            language=st.session_state.get("language", "en"),
+        )
+        with Session(engine) as session:
+            active_itinerary = itinerary_service.generate(session, request)
+    if active_itinerary:
+        st.markdown("### Your scheduled plan")
+        if active_itinerary.estimated_budget_egp is None:
+            st.info("No numeric ticket prices were available for this plan.")
+        else:
+            budget_label = "complete" if active_itinerary.budget_estimate_complete else "partial; some prices are missing"
+            st.metric("Estimated entry fees", f"EGP {active_itinerary.estimated_budget_egp:,.0f}", help=f"{budget_label}. Transport, meals, and lodging are excluded.")
+        st.caption(active_itinerary.route_method)
+        unused_days = sum(not day.stops for day in active_itinerary.days)
+        if unused_days:
+            st.info(f"{unused_days} of {len(active_itinerary.days)} requested days have no scheduled visits. Add more saved places in this city or shorten the trip.")
+        for day in active_itinerary.days:
+            if not day.stops:
+                continue
+            with st.container(border=True):
+                st.subheader(day.day_title)
+                st.caption(f"{day.city_or_zone} · {day.total_active_minutes // 60}h {day.total_active_minutes % 60}m including estimated travel")
+                if day.estimated_budget_egp is not None:
+                    st.caption(f"Estimated entry fees for this day: EGP {day.estimated_budget_egp:,.0f}")
+                for stop in day.stops:
+                    st.markdown(f"**{stop.start_time}–{stop.end_time} · {stop.name_en}**")
+                    st.caption(f"{stop.transit_from_prev_minutes} min estimated travel · {stop.applicable_opening_hours} · {stop.applicable_ticket_price}")
+                    if stop.map_url:
+                        map_label = "Open driving route" if stop.transit_from_prev_minutes else "Open map"
+                        st.link_button(map_label, stop.map_url, key=f"itinerary_map_{active_itinerary.itinerary_id}_{stop.attraction_id}")
+                if day.unscheduled_notes:
+                    st.warning(day.unscheduled_notes)
+        for note in active_itinerary.overflow_suggestions:
+            st.warning(note)
+        with st.form("replan_itinerary_form"):
+            current_ids = [stop.attraction_id for day in active_itinerary.days for stop in day.stops]
+            removed = st.multiselect("Remove places before replanning", current_ids)
+            other_saved = [place["id"] for place in selected if place["id"] not in current_ids]
+            added = st.multiselect("Add saved places", other_saved)
+            reason = st.text_input("What changed? (optional)", placeholder="For example, one site is closed today")
+            replan_submit = st.form_submit_button("Replan itinerary", icon=":material/refresh:")
+        if replan_submit:
+            changes = ItineraryReplanRequest(
+                exclude_attraction_ids=removed,
+                include_attraction_ids=added,
+                reason=reason or None,
+            )
+            with Session(engine) as session:
+                active_itinerary = itinerary_service.replan(session, session_id, changes)
+            st.rerun()
     if st.button("Ask about these places", icon=":material/chat:"):
         names = ", ".join(p["name_en"] for p in selected)
         st.session_state.pending_prompt = f"Tell me about {names}, including verified opening hours and ticket prices."
@@ -669,6 +785,8 @@ def main() -> None:
         st.session_state.loaded_conversation_session = None
         with Session(engine) as session:
             conversation_state = conversation_service.get_state(session, session_id)
+            saved_place_ids = itinerary_service.list_saved_places(session, session_id)
+        st.session_state.trip_ids = set(saved_place_ids)
         saved_language = conversation_state.profile.preferred_language if conversation_state.profile else None
         if saved_language:
             st.session_state.language_selector = "العربية" if saved_language == "ar" else "English"

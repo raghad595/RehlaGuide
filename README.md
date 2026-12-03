@@ -1,269 +1,228 @@
 # RehlaGuide
 
-RehlaGuide is a bilingual English and Arabic tourism assistant for Egypt. The current branch contains the Phase 1 attraction data foundation and a Phase 2 grounded question-answering system with two retrieval tiers.
+RehlaGuide is a bilingual English/Arabic travel guide for Egypt. It combines a verified attraction catalog, grounded question answering, persistent conversation and trip data, and a deterministic one-city itinerary planner. The traveler interface is built with Streamlit; the application API is built with FastAPI.
 
-The verified tier uses structured SQLite records for operational facts and a bilingual Qdrant collection for narrative content. The supplementary tier uses Wikidata-derived historical content and deliberately excludes operational claims such as opening hours, ticket prices, fees, and phone numbers.
+## What works now
 
-## Current capabilities
+### Attraction catalog and maps
 
-- FastAPI health and attraction APIs
-- Attraction filtering by city, category, visit duration, and open status
-- Attraction details with opening hours, ticket prices, coordinates, source URLs, and verification dates
-- Attraction closure and reopening updates
-- Bilingual English and Arabic query detection
-- Verified factual chat through `POST /api/v1/chat`
-- Policy-routed, bounded agent tools for traveler-profile lookup and grounded knowledge retrieval
-- Persistent conversation history and traveler preferences stored in SQLite
-- Follow-up resolution using recent verified or supplementary place references
-- Deterministic grounded answer fallback when no LLM key is configured
-- Optional Gemini and Groq answer generation with language and grounding guardrails
-- Semantic retrieval with `intfloat/multilingual-e5-small`
-- Metadata filtering by city, category, language, and visit duration
-- Cache hits for repeated questions and targeted cache invalidation after status updates
-- Analytics event logging and summary API
-- Tier 2 Wikidata fetching, cleaning, SQLite storage, and Qdrant indexing
-- Streamlit traveler UI with Home, Explore, Destinations, Restaurants & Cafés, AI Trip Planner, Admin, and About views
-- Folium attraction map and filterable verified attraction cards
-- One Wikimedia Commons photo per verified attraction, with available author/license attribution stored in SQLite
-- Planner chat connected to the branch's grounded RAG services
-- Phase 1, Phase 2, and Wikidata ingestion tests
+- 29 verified attractions across Cairo, Giza, Alexandria, Luxor, Aswan, Fayoum, Matrouh/Siwa, the Red Sea, and South Sinai.
+- SQLite records for attraction coordinates, visit durations, open/closed status, 49 opening-hour rows, and 40 ticket-price rows.
+- Attraction list filters for city, category, maximum visit duration, and open status.
+- Attraction detail views with available hours, prices, official/source links, and verification dates.
+- A development status API for opening or closing an attraction.
+- Wikimedia Commons cover photos for the verified attractions, with source-page and available author/license attribution imported from a reviewed manifest.
 
-The itinerary engine and API, authenticated accounts, expanded admin backend, and Docker deployment are still planned work.
+### Grounded chat and conversation memory
+
+- English and Arabic query-language detection, attraction aliases, city/category/duration parsing, and follow-up resolution.
+- Verified answers use current operational details from SQLite and historical/visitor context from the verified Qdrant collection.
+- A supplementary Wikidata tier can provide historical context for places outside the verified catalog. This tier is explicitly unverified and cannot provide hours or prices.
+- Deterministic answer generation works without an LLM key. Gemini and Groq are optional providers with language and grounding checks.
+- The bounded agent tool loop can load traveler preferences and search the travel knowledge base. It does not run model-authored code or SQL.
+- SQLite stores anonymous conversation sessions, traveler preferences, and up to 200 ordered messages per session. The agent uses up to the 12 most recent user/assistant messages as context.
+- The assistant can recall saved profile preferences and the active itinerary. Profile/history endpoints can read a session, update preferences, and clear messages while keeping the profile.
+- Repeating a direct opening-hours question returns a concise hours answer. Follow-ups such as “When does it open?” use the place referenced in the conversation.
+
+### Saved places and itinerary planning
+
+- Travelers can add/remove verified places from **My trip**. The list persists in SQLite per conversation session, including across page refreshes.
+- The planner generates and persists a day-by-day schedule from saved places for one destination city at a time.
+- Stops are ordered with a geographic nearest-neighbor heuristic and fitted into the opening windows for the selected dates.
+- Closed places are excluded. Missing machine-readable hours use a clearly labeled 09:00–17:00 assumption; places that do not fit are reported.
+- Relaxed, moderate, and packed paces use daily activity limits of 330, 450, and 570 minutes, including estimated travel buffers.
+- Travel-time estimates are derived from coordinates with a road-distance factor and assumed urban speed. Each stop links to a Google Maps search or driving directions.
+- Ticket estimates use the first available catalog ticket for the selected visitor group and assume every traveler pays the adult rate. Missing prices make the estimate partial.
+- The **Replan itinerary** controls can add/remove saved stops and rebuild the active plan against current closure and opening-hour records.
+- The assistant can report the saved active itinerary, but natural-language chat does not create or modify it; generation and replanning use the Streamlit controls or API.
+
+### Streamlit pages
+
+- **Home**: quick routes to Explore or My trip, a separate assistant prompt, attraction categories, and featured places.
+- **Explore places**: searchable/filterable verified attraction cards, status, sourced photos, details, and add/remove controls, plus a Folium map.
+- **Destinations**: destination-focused attraction discovery.
+- **My trip**: saved places, itinerary generation, daily schedule, cost/travel estimates, map links, and replanning controls.
+- **AI trip planner**: profile preferences and grounded chat.
+- **Restaurants & cafés**: a static preview; there is no restaurant dataset or restaurant API yet.
+- **Admin**: analytics summaries and charts. This is a prototype dashboard, not an authenticated admin system.
+- **About**: product information and data trust notes.
+
+The language selector currently changes chat/itinerary response language; the whole Streamlit interface is not yet translated and does not provide full Arabic RTL layout.
+
+### Analytics
+
+Chat, attraction lookups, and itinerary generation/replanning write analytics events to SQLite. The summary API and Admin page show counts, language and data-tier distributions, cache rate, latency, cities, and top attractions.
+
+## Important behavior and limits
+
+- Each itinerary covers one city. The UI warns about saved places in other cities; intercity travel sequencing, overnight planning, and city-to-city transport are not implemented.
+- Travel times are estimates, not live navigation, traffic, public transit, or booked routes. Google Maps links open externally; RehlaGuide does not fetch route directions.
+- Budget estimates cover attraction admission only. Transport, meals, lodging, child/student/senior ticket mixes, and incidental costs are not calculated.
+- The budget uses the first available ticket row and treats each traveler as an adult in the selected local/foreign group.
+- Completed-stop preservation and live-location replanning are not implemented.
+- Session IDs are anonymous identifiers, not authentication. Anyone who obtains a session URL/ID can access its conversation, profile, saved places, and active itinerary. Do not put sensitive personal information in a session.
+- The public attraction status-update endpoint and permissive development CORS are not production security controls.
+- Local Qdrant uses a folder lock. Avoid running multiple processes that open the same local Qdrant directory; use a Qdrant server for concurrent API/frontend workers.
 
 ## Architecture
 
 ```text
-User question
-    |
-    v
-POST /api/v1/chat
-    |
-    +--> language detection and query parsing
-    |
-    +--> Tier 1 verified retrieval
-    |       |-- SQLite operational facts
-    |       `-- Qdrant verified narrative chunks
-    |
-    `--> Tier 2 supplementary retrieval when the site is not verified
-            `-- Qdrant Wikidata historical content only
-    |
-    v
-Deterministic answer or optional Gemini/Groq answer
+Chat question
+    -> language/query routing
+    -> bounded agent tools
+    -> verified SQLite + verified Qdrant
+       or supplementary historical-only Qdrant
+    -> deterministic answer or guarded Gemini/Groq answer
+
+Saved places + itinerary settings
+    -> deterministic scheduler
+    -> geographic ordering + travel estimate
+    -> opening-window insertion + pace limits
+    -> ticket estimate + persistent active itinerary
 ```
 
-Operational facts remain in SQLite. The verified Qdrant collection contains historical context, highlights, FAQs, visitor guidance, and accessibility text. The Wikidata collection is filtered and sanitized before it can reach an answer.
-
-## Repository layout
-
-```text
-.
-├── app/
-│   ├── api/v1/
-│   │   ├── attractions.py       Attraction data and status API
-│   │   ├── analytics.py         Analytics summary API
-│   │   ├── chat.py              Grounded factual chat API
-│   │   └── itineraries.py       Reserved for itinerary API
-│   ├── core/config.py           Environment-backed settings
-│   ├── db/database.py           SQLite engine and sessions
-│   ├── main.py                  FastAPI application entry point
-│   ├── models.py                SQLModel tables
-│   ├── schemas.py               Pydantic request and response contracts
-│   └── services/
-│       ├── analytics_service.py Event logging and aggregation
-│       ├── agent_service.py     Policy router and bounded tool executor
-│       ├── attraction_service.py SQLite attraction reads
-│       ├── conversation_service.py Session, profile, and message persistence
-│       ├── llm_service.py       Provider calls and grounded fallbacks
-│       ├── query_parsing.py     Language, aliases, and filter parsing
-│       ├── rag_service.py       Two-tier retrieval and cache
-│       └── vector_store.py      Shared embedder and Qdrant client
-├── data/
-│   ├── raw_csv/                 Verified attraction tables and Commons photo manifest
-│   ├── raw_md/                  Verified bilingual narrative content
-│   ├── raw_wikidata/            Tier 2 Wikidata snapshot and chunks
-│   └── scripts/                 Ingestion, fetch, index, and verification tools
-├── frontend/streamlit.py        Streamlit traveler interface
-├── tests/
-│   ├── test_phase1_ingestion.py
-│   ├── test_phase2_rag_and_chat.py
-│   └── test_wikidata_ingestion.py
-├── .env.example
-├── requirements.txt
-├── docker-compose.yml
-└── pytest.ini
-```
-
-## Data inventory
-
-The verified source data contains 29 attractions, 49 opening-hours records, and 40 ticket-price records across Cairo, Giza, Alexandria, Luxor, Aswan, Fayoum, Matrouh, Red Sea, and South Sinai.
-
-The photo manifest in `data/raw_csv/attraction_photos.csv` maps those attraction IDs to reviewed Wikimedia Commons filenames. Image URLs and available author, license, source-page, and fetch-time metadata are stored in SQLite's `attraction_photos` table. The Streamlit cards display the photo, its available attribution, and a link to the Commons file page. The app does not call Commons while users browse.
-
-The verified narrative corpus contains nine bilingual Markdown files. The vector pipeline creates 174 verified chunks, with three chunk types in each language for every attraction.
-
-The Tier 2 source snapshot contains approximately 2,400 Wikidata attraction records. The raw files are stored in `data/raw_wikidata` and are cleaned before SQLite and Qdrant ingestion.
+Operational claims (status, hours, prices) come from SQLite verified records. Wikidata-derived content is historical/cultural context only and is sanitized before it reaches an answer.
 
 ## API endpoints
 
+OpenAPI/Swagger is available at `http://127.0.0.1:8001/docs` when the API is running.
+
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/health` | Return API health status |
-| `GET` | `/api/v1/attractions` | List verified attractions with filters |
-| `GET` | `/api/v1/attractions/{attraction_id}` | Return verified details, hours, and prices |
-| `PATCH` | `/api/v1/attractions/{attraction_id}/status` | Update open or closed status |
-| `POST` | `/api/v1/chat` | Answer a grounded factual question in English or Arabic |
-| `GET` | `/api/v1/chat/{session_id}` | Read a session's profile and conversation messages |
-| `PATCH` | `/api/v1/chat/{session_id}/profile` | Save or update trip preferences |
-| `DELETE` | `/api/v1/chat/{session_id}/messages` | Clear messages while keeping saved preferences |
-| `GET` | `/api/v1/analytics/summary` | Return event, language, tier, cache, latency, city, and attraction summaries |
+| `GET` | `/health` | Health status |
+| `GET` | `/api/v1/attractions` | List verified attractions; optional `city`, `category`, `max_duration_minutes`, `is_open` filters |
+| `GET` | `/api/v1/attractions/{attraction_id}` | Attraction details, hours, and prices |
+| `PATCH` | `/api/v1/attractions/{attraction_id}/status` | Update open/closed status (development endpoint; no auth) |
+| `POST` | `/api/v1/chat` | Grounded English/Arabic chat |
+| `GET` | `/api/v1/chat/{session_id}` | Read conversation profile and messages |
+| `PATCH` | `/api/v1/chat/{session_id}/profile` | Save traveler preferences |
+| `DELETE` | `/api/v1/chat/{session_id}/messages` | Clear messages but keep profile |
+| `GET` | `/api/v1/itineraries/{session_id}/places` | List saved attraction IDs |
+| `POST` | `/api/v1/itineraries/{session_id}/places/{attraction_id}` | Save a verified attraction |
+| `DELETE` | `/api/v1/itineraries/{session_id}/places/{attraction_id}` | Remove a saved attraction |
+| `POST` | `/api/v1/itineraries` | Generate and persist an itinerary; if `attraction_ids` is empty, use saved places |
+| `GET` | `/api/v1/itineraries/{session_id}` | Read the active itinerary |
+| `POST` | `/api/v1/itineraries/{session_id}/replan` | Rebuild with optional `exclude_attraction_ids`, `include_attraction_ids`, and `reason` |
+| `GET` | `/api/v1/analytics/summary` | Analytics summary |
 
-Example requests.
+Example chat request:
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8000/health
-Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/attractions?city=Giza'
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/attractions/GIZ003
+$body = @{
+  session_id = "demo-session"
+  message = "Tell me about Karnak Temple"
+  preferred_language = "en"
+} | ConvertTo-Json
 
-$body = @{ session_id = "demo"; message = "What are the ticket prices for the Egyptian Museum in Tahrir?" } | ConvertTo-Json
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/chat -Method Post -ContentType "application/json" -Body $body
+Invoke-RestMethod http://127.0.0.1:8001/api/v1/chat `
+  -Method Post -ContentType "application/json" -Body $body
 ```
 
-FastAPI documentation is available at `http://127.0.0.1:8000/docs` while the server is running.
+Example itinerary request:
+
+```powershell
+$body = @{
+  session_id = "demo-session"
+  destination_city = "Alexandria"
+  trip_days = 2
+  start_date = "2026-12-05"
+  start_time = "09:00"
+  pace = "moderate"
+  visitor_group = "foreigners"
+  travelers = 2
+  attraction_ids = @("ALX001", "ALX005")
+  budget_limit_egp = 5000
+} | ConvertTo-Json
+
+Invoke-RestMethod http://127.0.0.1:8001/api/v1/itineraries `
+  -Method Post -ContentType "application/json" -Body $body
+```
+
+## Data and repository layout
+
+The verified catalog is supplied in `data/raw_csv/`; bilingual narrative sources are in `data/raw_md/`; the Wikidata snapshot is in `data/raw_wikidata/`. Generated SQLite, processed chunks, and local Qdrant files are ignored local artifacts.
+
+```text
+app/
+  api/v1/                 FastAPI attraction, chat, analytics, and itinerary routes
+  core/config.py          Environment-backed configuration
+  db/database.py         SQLite engine and table initialization
+  models.py              SQLModel persistence tables
+  schemas.py             API request/response contracts
+  services/
+    agent_service.py      Policy router and allowlisted chat tools
+    conversation_service.py Session/profile/message persistence
+    itinerary_service.py Deterministic schedule, cost, and replan logic
+    llm_service.py        Provider calls and grounded answer generation
+    rag_service.py        Two-tier retrieval and answer cache
+    vector_store.py       Embeddings and local Qdrant client
+data/
+  raw_csv/                Verified attraction, hour, price, and photo manifest
+  raw_md/                 Bilingual verified narrative sources
+  raw_wikidata/           Supplementary history snapshot and chunks
+  scripts/                Ingestion, verification, and indexing tools
+frontend/streamlit.py     Streamlit traveler application
+tests/                    Existing Phase 1, Phase 2, and Wikidata tests
+```
 
 ## Setup
 
-Create and activate the virtual environment, then install dependencies.
+From PowerShell in the repository root:
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-```
-
-Set the project import path.
-
-```powershell
-$env:PYTHONPATH = "."
-```
-
-Using the explicit virtual-environment interpreter is reliable when the shell or IDE may select another Python installation.
-
-```powershell
-.\.venv\Scripts\python.exe --version
-.\.venv\Scripts\python.exe -c "import pandas, sqlmodel, fastapi, qdrant_client, sentence_transformers, pytest; print('All imports work')"
-```
-
-## Build the verified data
-
-Load or refresh SQLite.
-
-```powershell
-.\.venv\Scripts\python.exe data/scripts/ingest_sql.py
-```
-
-Preview the Commons metadata import. This makes a single batched request to Wikimedia Commons and does not write to SQLite:
-
-```powershell
-.\.venv\Scripts\python.exe data/scripts/ingest_commons_photos.py
-```
-
-Save or refresh the photo attribution records after reviewing the preview:
-
-```powershell
-.\.venv\Scripts\python.exe data/scripts/ingest_commons_photos.py --write
-```
-
-The importer enriches only the reviewed filenames in the manifest; it does not discover or automatically approve new images. On a fresh checkout, run `ingest_sql.py` first, then run the photo importer with `--write`. The generated SQLite database is git-ignored, so each checkout needs its own import.
-
-Create processed verified chunks without embedding.
-
-```powershell
-.\.venv\Scripts\python.exe data/scripts/ingest_vectors.py --skip-index
-```
-
-Create the verified Qdrant collection. The first run downloads `intfloat/multilingual-e5-small`, which is approximately 500 MB.
-
-```powershell
-.\.venv\Scripts\python.exe data/scripts/ingest_vectors.py
-```
-
-## Build the Tier 2 Wikidata data
-
-The existing snapshot can be cleaned and ingested without making network requests.
-
-```powershell
-.\.venv\Scripts\python.exe data/scripts/ingest_wikidata.py --skip-index
-```
-
-Build the supplementary Qdrant collection as well.
-
-```powershell
-.\.venv\Scripts\python.exe data/scripts/ingest_wikidata.py
-```
-
-Fetch a new Wikidata snapshot when source data needs refreshing.
-
-```powershell
-.\.venv\Scripts\python.exe data/scripts/fetch_wikidata.py
-```
-
-The Wikidata ingestion scripts intentionally keep Tier 2 historical and cultural. They reject operational fields and remove operational sentences from free text.
-
-Stop the API before running local Qdrant ingestion scripts because local Qdrant uses a folder lock.
-
-## Configuration
-
-Copy `.env.example` to `.env` when provider or storage settings need to be changed.
-
-```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-The default `LLM_PROVIDER=auto` uses Gemini when `GEMINI_API_KEY` is present, Groq when `GROQ_API_KEY` is present, and the deterministic grounded answer otherwise. Set `LLM_PROVIDER=none` to force deterministic answers.
+Set `LLM_PROVIDER=none` for deterministic answers, or configure `GEMINI_API_KEY` or `GROQ_API_KEY` in `.env` and use `LLM_PROVIDER=auto`. Do not commit `.env` or provider keys.
 
-The main settings include LLM provider and model names, retrieval thresholds, cache size and TTL, database path, Qdrant path, collection names, embedding model, and RAG startup warmup.
+## Build local data
 
-## Run the API
-
-```powershell
-$env:PYTHONPATH = "."
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
-```
-
-The default startup warmup loads the embedding model and opens Qdrant. The first startup can therefore take longer and use the model cache.
-
-## Run the Streamlit interface
+On a fresh checkout, ingest the verified CSV data and photo metadata:
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run frontend\streamlit.py
+.\.venv\Scripts\python.exe data/scripts/ingest_sql.py
+.\.venv\Scripts\python.exe data/scripts/ingest_commons_photos.py --write
+.\.venv\Scripts\python.exe data/scripts/ingest_vectors.py
+.\.venv\Scripts\python.exe data/scripts/ingest_wikidata.py
 ```
 
-Attraction cards read photo URLs and attribution from SQLite. If an attraction has no imported photo record, its card displays a visual fallback. The planner stores its anonymous session ID in the URL so a refresh restores the same conversation and preferences. Anyone with that URL can access that session; this is a prototype session mechanism, not user authentication. Do not store sensitive personal data in it.
+The vector commands download `intfloat/multilingual-e5-small` on the first run. To fetch a refreshed supplementary snapshot, run `data/scripts/fetch_wikidata.py` before the Wikidata ingestion command. Commons import only enriches reviewed files from the manifest and stores available attribution metadata.
 
-With an LLM provider configured, the agent requests a constrained JSON tool plan; Pydantic validates it against a closed schema before the local tool loop runs. Without a provider, a deterministic policy router supplies the plan. Only profile lookup and grounded catalog retrieval are registered; arbitrary code execution and itinerary creation are unavailable.
+## Run locally
 
-## Testing
+API in one PowerShell window:
 
-The test suite covers parser behavior, verified data integrity, Qdrant chunk parity, API behavior, bilingual query parsing, verified chat, unknown-site handling, Tier 2 fallback, operational-data sanitization, LLM guardrails, cache invalidation, analytics, and Wikidata cleaning and ingestion contracts.
+```powershell
+$env:LLM_PROVIDER = "none"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+```
 
-Run the full suite after generating the verified SQLite and Qdrant artifacts.
+Open `http://127.0.0.1:8001/docs` for Swagger.
+
+Streamlit in another PowerShell window:
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run frontend\streamlit.py --server.port 8503 --server.fileWatcherType none
+```
+
+Open `http://localhost:8503`. `--server.fileWatcherType none` avoids noisy file-watcher introspection of optional Transformers modules on some Windows setups; restart Streamlit manually after code changes. If the API and UI both use the local Qdrant folder, chat requests may conflict with Qdrant's single-process folder lock.
+
+## Tests
+
+The repository contains Phase 1 ingestion/API tests, Phase 2 RAG/chat tests, and Wikidata ingestion tests. Generate the local SQLite/Qdrant artifacts first, then run:
 
 ```powershell
 $env:PYTHONPATH = "."
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-## Remaining work
+The current itinerary implementation does not yet have a dedicated automated scenario suite. No current full-suite result is asserted here.
 
-- Deterministic itinerary generation and replanning
-- Itinerary API routes
-- Natural-language profile extraction and active itinerary state
-- Admin dashboard backend expansion and authentication
-- Dockerfile and working `docker-compose up` deployment
-- CI/CD and performance benchmarks
+## Documentation and remaining work
 
-See [docfile.md](docfile.md) for the detailed implementation status and [project_plan.md](project_plan.md) for the next delivery phases.
+- [Detailed implementation status](docfile.md)
+- [Project plan and next work](project_plan.md)
 
-## License and source data
-
-No license file is included. Confirm source permissions, freshness, and terms before production use.
+Remaining work includes multi-city itineraries and intercity travel, natural-language itinerary creation/modification, completed-stop replanning, fuller Arabic RTL UI, a real restaurant catalog, authenticated accounts/admin workflows, production routing and cost data, CI/CD, and container deployment.

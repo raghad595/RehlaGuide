@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Dict, List, Optional, Literal
 from pydantic import BaseModel, Field
 
@@ -84,6 +84,8 @@ class ScheduledStop(BaseModel):
     visitor_tip: Optional[str] = None
     source_url: Optional[str] = None
     last_verified_at: Optional[date] = None
+    estimated_cost_egp: Optional[float] = None
+    map_url: Optional[str] = None
 
 class DayItinerary(BaseModel):
     day_number: int
@@ -92,6 +94,7 @@ class DayItinerary(BaseModel):
     total_active_minutes: int
     stops: List[ScheduledStop]
     unscheduled_notes: Optional[str] = None
+    estimated_budget_egp: Optional[float] = None
 
 class ItineraryResponse(BaseModel):
     itinerary_id: str
@@ -102,6 +105,38 @@ class ItineraryResponse(BaseModel):
     assumptions_made: List[str]
     days: List[DayItinerary]
     overflow_suggestions: List[str] = []
+    estimated_budget_egp: Optional[float] = None
+    budget_estimate_complete: bool = False
+    budget_limit_egp: Optional[float] = None
+    route_method: str = "straight-line distance estimate"
+    generated_at: datetime = Field(default_factory=lambda: datetime.now().astimezone())
+
+
+class ItineraryGenerateRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=128)
+    destination_city: str = Field(min_length=1, max_length=80)
+    trip_days: int = Field(default=1, ge=1, le=14)
+    start_date: date = Field(default_factory=date.today)
+    start_time: time = time(9, 0)
+    pace: Literal["relaxed", "moderate", "packed"] = "moderate"
+    visitor_group: Literal["locals", "foreigners"] = "foreigners"
+    language: Literal["en", "ar"] = "en"
+    travelers: int = Field(default=1, ge=1, le=20)
+    attraction_ids: List[str] = Field(default_factory=list, max_length=60)
+    budget_limit_egp: Optional[float] = Field(default=None, ge=0)
+
+
+class ItineraryReplanRequest(BaseModel):
+    exclude_attraction_ids: List[str] = Field(default_factory=list, max_length=60)
+    include_attraction_ids: List[str] = Field(default_factory=list, max_length=60)
+    reason: Optional[str] = Field(default=None, max_length=300)
+
+
+class SavedTripPlaceResponse(BaseModel):
+    session_id: str
+    attraction_id: str
+    added: bool = True
+    created_at: datetime
 
 
 # --- 3. CONVERSATIONAL & REPLANNING CONTRACTS (/api/v1/chat) ---

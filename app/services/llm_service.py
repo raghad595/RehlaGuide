@@ -83,6 +83,11 @@ _NOTICE_MARKERS = {
     "ar": re.compile(r"غير متوفر|غير متاح|لا تتوفر|لا يتوفر"),
 }
 _LATIN_RE = re.compile(r"[A-Za-z]")
+_OPENING_HOURS_QUESTION = re.compile(
+    r"\b(when (does|do|is) .*open|what time .*open|opening hours|hours of .*|what are .* hours)\b|"
+    r"متى .*?(يفتح|تفتح)|مواعيد (الزيارة|العمل)|ما مواعيد",
+    re.IGNORECASE,
+)
 
 
 # --------------------------------------------------------------------------- public API
@@ -139,6 +144,8 @@ def generate_answer(
     fallback = deterministic_answer(result)
     if result.tier == "none":
         return fallback, "deterministic"
+    if result.tier == "verified" and result.attractions and _OPENING_HOURS_QUESTION.search(result.query):
+        return _opening_hours_answer(result), "deterministic"
     prompt = build_user_prompt(result, conversation_history, traveler_profile)
     for provider in provider_chain():
         try:
@@ -151,6 +158,43 @@ def generate_answer(
             return checked, provider
         log.warning("LLM answer from %s failed guardrails", provider)
     return fallback, "deterministic"
+
+
+def _opening_hours_answer(result: RetrievalResult) -> str:
+    """Answer a direct opening-hours follow-up without repeating the full attraction card."""
+    attraction = result.attractions[0]
+    language = result.language
+    name = attraction.name_en if language == "en" else attraction.name_ar
+    hours = attraction.opening_hours
+    if not hours:
+        return (
+            f"Verified opening hours for {name} are not available in the catalog."
+            if language == "en" else f"مواعيد الزيارة المُتحقق منها لـ {name} غير متوفرة في قاعدة البيانات."
+        )
+    lines = [_hours_line(item, language) for item in hours[:6]]
+    sources = list(dict.fromkeys(item.source_url for item in hours if item.source_url))
+    verified = sorted({item.last_verified_at.isoformat() for item in hours if item.last_verified_at})
+    if language == "en":
+        answer = f"{name} opening hours: " + "; ".join(lines) + "."
+        if not attraction.is_open:
+            answer = f"{name} is currently closed. " + answer
+        if attraction.closure_reason:
+            answer += f" Closure reason: {attraction.closure_reason}."
+        if sources:
+            answer += f" Source: {', '.join(sources)}"
+        if verified:
+            answer += f" (last verified {verified[-1]})"
+        return answer
+    answer = f"مواعيد زيارة {name}: " + "؛ ".join(lines) + "."
+    if not attraction.is_open:
+        answer = f"{name} مغلق حاليًا. " + answer
+    if attraction.closure_reason:
+        answer += f" سبب الإغلاق: {attraction.closure_reason}."
+    if sources:
+        answer += f" المصدر: {'، '.join(sources)}"
+    if verified:
+        answer += f" (آخر تحقق: {verified[-1]})"
+    return answer
 
 
 def request_json_plan(system_prompt: str, user_prompt: str) -> Optional[str]:

@@ -1,8 +1,8 @@
 """Policy-routed, bounded agent runtime for RehlaGuide conversations.
 
 The router chooses only registered local tools. It never executes model-authored Python,
-SQL, URLs, or arbitrary function names. Itinerary planning is deliberately not registered
-until its deterministic backend exists.
+SQL, URLs, or arbitrary function names. Itinerary generation remains an explicit planner
+action rather than a conversational tool.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlmodel import Session, col, select
 
-from app.models import Attraction, ConversationMessage, TravelerProfile, UnverifiedAttraction
+from app.models import ActiveItinerary, Attraction, ConversationMessage, TravelerProfile, UnverifiedAttraction
 from app.services import llm_service, rag_service
 from app.services.query_parsing import QueryFilters
 from app.services.rag_service import RetrievalResult
@@ -286,6 +286,28 @@ def _profile_answer(profile: Optional[TravelerProfile], language: str) -> str:
     return "Your saved trip preferences:\n" + ("\n".join(f"- {field}" for field in fields) if fields else "No details are saved yet.")
 
 
+def _include_active_itinerary(answer: str, active: Optional[ActiveItinerary], language: str) -> str:
+    """Include saved plan stops in memory answers, including plans created before profile sync."""
+    if active is None:
+        return answer
+    days = active.itinerary_json.get("days", []) if active.itinerary_json else []
+    stops = []
+    for day in days:
+        for stop in day.get("stops", []):
+            name = stop.get("name_ar" if language == "ar" else "name_en") or stop.get("name_en")
+            if name and name not in stops:
+                stops.append(name)
+    if language == "ar":
+        summary = f"لديك خطة رحلة محفوظة إلى {active.destination_city} لمدة {active.trip_days} يومًا."
+        if stops:
+            summary += " الأماكن المجدولة: " + "، ".join(stops) + "."
+    else:
+        summary = f"You also have a saved {active.trip_days}-day itinerary for {active.destination_city}."
+        if stops:
+            summary += " Scheduled places: " + ", ".join(stops) + "."
+    return f"{answer}\n\n{summary}"
+
+
 def run_turn(
     *,
     message: str,
@@ -302,6 +324,8 @@ def run_turn(
     intent = "clarification" if _is_profile_question(message) else "qa_factual"
     if intent == "clarification":
         answer, provider = _profile_answer(profile, language), "deterministic"
+        active_itinerary = db.get(ActiveItinerary, session_id)
+        answer = _include_active_itinerary(answer, active_itinerary, language)
     else:
         history_for_prompt = [
             {"role": item.role, "content": item.content}

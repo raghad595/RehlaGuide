@@ -1,119 +1,93 @@
 # RehlaGuide project plan
 
-## Current starting point
+## Current status
 
-The `phase2-rag-chat` branch has completed the verified attraction foundation and the Phase 2 grounded factual chat layer. It also includes the Tier 2 Wikidata ingestion and retrieval path.
+The current `itinerary_algorithm` branch includes the verified attraction/data APIs, bilingual grounded chat with anonymous persistent conversation/profile state, Wikidata historical fallback, analytics, Streamlit discovery/planner UI, persistent saved places, and a deterministic one-city itinerary generator/replanner.
 
-The current implementation is ready to extend from factual question answering into itinerary planning and user-facing delivery.
+The project is a working prototype. The explicit Streamlit/API itinerary workflow is implemented. Natural-language itinerary tool use, multi-city travel, full Arabic RTL, authentication, verified restaurant data, production routing, and deployment are not complete. See [README.md](README.md) for run instructions and [docfile.md](docfile.md) for the implementation details and limits.
 
-The Streamlit traveler interface is now implemented as the first user-facing layer. It provides the visual shell, exploration views, map, grounded planner chat, and analytics overview while the itinerary backend is being built.
+## Implemented areas
 
-## Completed phases
+### Verified data and attraction API
 
-### Phase 1: Verified data and attraction API
+- 29 verified attractions, 49 opening-hour records, 40 ticket-price records, and reviewed Commons photo filenames.
+- SQLite ingestion with normalized weekday/time/date and numeric-price fields where available.
+- Attraction list filters, detail lookup, hours/prices, open/closed status updates, and source/verification data.
+- Bilingual verified narrative corpus with 174 English/Arabic chunks indexed in Qdrant.
 
-- 29 verified attractions, 49 opening-hours records, and 40 ticket-price records
-- SQLite persistence with normalized days, times, dates, and EGP values
-- FastAPI attraction list, detail, health, and status routes
-- Bilingual Markdown knowledge base
-- Verified Qdrant collection with 174 English and Arabic chunks
-- Phase 1 integrity and API tests
+### RAG, chat, and conversation state
 
-### Phase 2: Two-tier RAG and grounded chat
+- English/Arabic detection and parsing, attraction aliases, city/category/duration filters, grounded two-tier retrieval, cache, and invalidation after status changes.
+- Deterministic answer fallback and optional guarded Gemini/Groq providers.
+- Wikidata supplementary history pipeline with operational facts excluded.
+- Bounded allowlisted profile/search tools; persistent anonymous conversations, profile preferences, and recent-turn context.
+- Follow-up place resolution and direct concise opening-hours answers.
+- Active itinerary settings/stops are available to profile-memory answers. Chat does not currently invoke itinerary generation/modification as a tool.
 
-- English and Arabic query detection
-- Attraction alias matching and discovery filters
-- Verified semantic retrieval with SQLite operational-data joins
-- Tier 2 Wikidata retrieval for supplementary historical context
-- Tier separation that prevents unverified hours and prices from entering answers
-- Deterministic grounded answer generation
-- Optional Gemini and Groq providers with response guardrails
-- Cache hits and targeted invalidation after attraction status changes
-- Analytics events and summary endpoint
-- Automated Phase 2 and Wikidata tests
+### Itinerary engine and trip UI
 
-## Next phases
+- Saved verified attractions persist by anonymous conversation session.
+- Deterministic one-city daily schedule generation with nearest-neighbor stop ordering, coordinate-based road-adjusted travel estimates, weekday/opening-window insertion, and relaxed/moderate/packed capacity rules.
+- Current open/closed status is applied at generation and replan time; missing machine hours are labeled as an assumption; overflow is reported.
+- Ticket-admission estimate by visitor group/traveler count, with partial-estimate indication where data is missing.
+- Latest active itinerary persists per session; explicit additions/removals and status/hour changes can trigger a rebuild.
+- Streamlit My trip shows saved places, schedule cards, estimates, external map links, cross-city exclusion notice, and replan controls.
 
-### Phase 3: Deterministic itinerary engine
+### UI and analytics
 
-Implement a scheduling service that uses the verified attraction records.
+- Home, Explore, Destinations, My trip, AI trip planner, Restaurants & cafés preview, About, and Admin pages.
+- Sourced Commons imagery and attribution; Folium exploration map; English/Arabic chat setting.
+- Analytics API and dashboard for event counts, cache, latency, language/tier, city, and popular attractions.
 
-1. Extract a structured traveler profile from a planning request.
-2. Select attractions by city, category, interests, duration, open status, and visitor group.
-3. Group attractions geographically to reduce unnecessary travel.
-4. Calculate visit durations and transit buffers.
-5. Fit stops into opening hours and last-entry limits.
-6. Apply relaxed, moderate, and packed pacing rules.
-7. Return `ItineraryResponse` objects using the existing schemas.
-8. Add deterministic tests for overlapping stops, closed sites, last entry, and insufficient time.
+## Next implementation priorities
 
-### Phase 4: Conversation state and replanning
+### 1. Conversation-to-itinerary orchestration
 
-The first stateful-conversation milestone is implemented: SQLite stores anonymous sessions,
-conversation turns, and structured traveler preferences; the bilingual router resolves
-follow-ups and uses an allowlisted tool dispatcher for profile lookup and grounded retrieval.
+- Add a constrained itinerary tool that can use saved profile and saved places after clear user intent.
+- Support natural-language edits such as adding/removing a stop, changing duration, or replanning after a closure.
+- Keep factual chat separate from itinerary mutations and ask for missing scheduling inputs when needed.
 
-Remaining itinerary work:
+### 2. Multi-city planning and live routes
 
-1. Persist active itineraries and route messages into itinerary planning and modifications.
-2. Support swapping, removing, and adding attractions to an active itinerary.
-3. Preserve completed days when a user reports a delay.
-4. Remove closed attractions and recalculate the affected future schedule.
-5. Keep the response language consistent across turns and replans.
-6. Add tests for first-time travelers, Arabic families, single-fact questions, and mid-trip disruptions.
+- Choose a routing provider and define how city-to-city travel, transport modes, overnight stays, and travel-day capacity work.
+- Cluster by city/zone, assign travel days, and show the provider source, estimated time, and limitations.
+- Keep deterministic fallback behavior when a routing service is unavailable.
 
-### Phase 5: Traveler interface
+### 3. Schedule quality and cost coverage
 
-Extend the implemented `frontend/streamlit.py` interface.
+- Add regression cases for closed weekdays, multiple opening sessions, last entry, daylight/time boundaries, duration overflow, and insufficient days.
+- Add traveler ticket categories/ages and mixed-group pricing.
+- Add transport, meals, and lodging estimates only when sourced and clearly marked.
+- Support marking completed stops and rebuilding only the remaining itinerary after delays.
 
-1. Continue the English and Arabic planner chat experience.
-2. Display grounded answers with source URLs and verification dates.
-3. Connect day-by-day itinerary cards after the scheduling service is available.
-4. Display opening hours, ticket categories, visit durations, and visitor tips.
-5. Keep the Folium map connected to live itinerary stops.
-6. Add controls for itinerary edits and replanning.
-7. Support Arabic RTL presentation.
+### 4. UI and data expansion
 
-### Phase 6: Analytics dashboard and operations
+- Translate all Streamlit pages and deliver complete Arabic RTL, not just Arabic chat answers.
+- Add a sourced restaurant/café dataset and search API before presenting those listings as live data.
+- Improve itinerary map presentation with route lines and clearly differentiated estimate versus live route.
 
-Extend the implemented Admin view around the existing analytics API.
+### 5. Security and production delivery
 
-1. Display destination popularity and query volume.
-2. Display language, intent, data tier, cache-hit, and latency distributions.
-3. Display attraction data freshness and missing source coverage.
-4. Add provider usage and failure reporting.
-5. Add performance checks for the project latency targets.
+- Add authenticated accounts and authorization for private sessions, admin, and attraction status changes.
+- Restrict CORS, secure configuration, and review external data attribution/storage terms.
+- Add Dockerfile and functional compose setup, CI checks, smoke tests, and performance/error monitoring.
 
-### Phase 7: Deployment and release
+## Ownership areas
 
-1. Add a Dockerfile for the FastAPI service.
-2. Complete `docker-compose.yml` for the API, frontend, and required storage services.
-3. Move all deploy-time settings into environment variables.
-4. Restrict CORS for production.
-5. Add CI for tests, data verification, and syntax checks.
-6. Document database, verified Qdrant, and Wikidata refresh procedures.
-7. Add a production smoke test for health, attraction lookup, chat, and analytics.
-
-## Ownership plan
-
-| Role | Responsibility | Main areas |
+| Area | Responsibility | Main files |
 |---|---|---|
-| Agent and conversation lead | Session state, routing, prompts | `app/api/v1/chat.py`, new session services |
-| Data and RAG engineer | Verified corpus, Wikidata refresh, retrieval | `data/`, `rag/`, `app/services/rag_service.py` |
-| Itinerary algorithm lead | Scheduling and replanning | new itinerary services, `app/api/v1/itineraries.py` |
-| Backend API lead | API contracts, persistence, cache, logs | `app/`, `app/core/` |
-| Frontend and map lead | Streamlit, cards, map, RTL | `frontend/streamlit.py` |
-| QA and dashboard lead | Tests, analytics, CI, evaluation | `tests/`, `app/api/v1/analytics.py` |
+| Agent and conversation | Prompt policy, routing, session state, bounded tools | `app/services/agent_service.py`, `conversation_service.py`, `llm_service.py` |
+| Data and RAG | Verified content, Wikidata, chunking, retrieval | `data/`, `app/services/rag_service.py`, `vector_store.py` |
+| Itinerary algorithm | Scheduling, geography, time windows, price estimate, replan | `app/services/itinerary_service.py`, `app/api/v1/itineraries.py` |
+| Backend API | Schemas, persistence, middleware, endpoint contracts | `app/api/v1/`, `app/models.py`, `app/schemas.py` |
+| Frontend and map | Streamlit pages, trip flow, maps, language/RTL | `frontend/streamlit.py` |
+| QA and dashboard | Automated checks, evaluation, analytics, CI | `tests/`, `app/api/v1/analytics.py` |
 
-## Definition of done
+## Completion criteria for the full product
 
-- Users can ask verified factual questions in English or Arabic.
-- The system clearly separates verified operational facts from supplementary historical context.
-- The system gives an explicit response when a requested attraction is not covered.
-- Users can create, modify, and replan itineraries.
-- Generated stops satisfy opening hours, travel buffers, duration, and closure constraints.
-- The traveler can view grounded answers, discovery cards, and a map.
-- The traveler can view generated itinerary cards after the scheduling service is connected.
-- Administrators can inspect usage, language, data tier, cache, latency, and health metrics.
-- The complete test suite and capstone evaluation suite pass.
-- The documented Docker deployment starts successfully.
+- Travelers can browse verified places, ask grounded questions, and clearly distinguish supplementary history from verified operational facts.
+- Travelers can save places and create, edit, and replan single- and multi-city itineraries with transparent opening-hour, route, and cost assumptions.
+- The app offers complete English and Arabic/RTL flows and sourced restaurant information.
+- Private traveler data and admin operations are protected by authentication and authorization.
+- Automated ingestion, chat, itinerary edge-case, security, and smoke checks pass in CI.
+- The documented container deployment starts successfully and reports runtime health and provider failures.

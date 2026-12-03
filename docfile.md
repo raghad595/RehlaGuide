@@ -1,150 +1,178 @@
-# RehlaGuide implementation status
+# RehlaGuide implementation guide
 
-This status reflects the current `phase2-rag-chat` branch and its source tree, generated local data, tests, and configuration files.
+This document records what is implemented on `itinerary_algorithm`, how the application components fit together, and which limits remain. It describes the source tree and checked-in source data; local SQLite, Qdrant, model caches, and generated artifacts may differ between machines.
 
-## Overall status
+## Product status
 
-The branch includes a working Phase 1 data and attraction API foundation plus a Phase 2 two-tier retrieval and grounded factual chat implementation. It also includes a Tier 2 Wikidata ingestion pipeline, persistent agent conversations and traveler preferences, a Streamlit traveler interface, and an imported Wikimedia Commons photo catalog for verified attractions.
+RehlaGuide currently supports verified attraction browsing, bilingual grounded factual chat, anonymous persistent conversation/profile memory, saved trip places, deterministic one-city itinerary scheduling and replanning, and a Streamlit traveler interface. It also has a supplementary historical-only Wikidata collection and a basic analytics dashboard/API.
 
-The complete capstone product is still unfinished because itinerary planning and replanning, authenticated accounts and admin workflows, and container deployment are not implemented.
+Natural-language chat does not invoke the itinerary planner. Travelers generate and modify plans from **My trip** in Streamlit or through the itinerary API. Multi-city scheduling, user authentication, a live routing provider, restaurant data, and production deployment are not implemented.
 
-## Implemented
+## Source data and trust tiers
 
-### Verified attraction data
+### Verified attraction catalog
 
-- 29 verified attractions are stored in `data/raw_csv/attractions.csv`.
-- 49 opening-hours records and 40 ticket-price records are available.
-- SQLite models cover attractions, attraction photos, opening hours, ticket prices, analytics events, and unverified attractions.
-- CSV ingestion normalizes days, times, dates, primary sessions, and numeric EGP values.
-- Attraction status can be updated to open or closed with a closure reason.
-- The generated local database is `data/rehlaguide.db`.
+- `data/raw_csv/attractions.csv`: 29 verified attractions with stable IDs, English/Arabic names, city, category, visit duration, coordinates, and official URL.
+- `data/raw_csv/opening_hours.csv`: 49 hour/session rows. `data/scripts/ingest_sql.py` normalizes weekday lists, 24-hour times, primary sessions, and verification dates where parseable.
+- `data/raw_csv/ticket_prices.csv`: 40 ticket-price rows, including raw descriptions and parsed numeric EGP fields where available.
+- `data/raw_csv/attraction_photos.csv`: reviewed Wikimedia Commons filenames for all 29 catalog attraction IDs.
+- `data/raw_md/`: nine bilingual historical/visitor-information files; the verified vector pipeline produces 174 chunks (87 per language).
 
-### Attraction photos and attribution
+Operational facts are read from SQLite. The Qdrant verified collection provides historical context, FAQs, visitor guidance, highlights, and accessibility text; it is not the only source of current opening, price, or closure facts.
 
-- `data/raw_csv/attraction_photos.csv` maps all 29 verified attraction IDs to reviewed Wikimedia Commons filenames.
-- `data/scripts/ingest_commons_photos.py` fetches the image URL, Commons source-page URL, available author and license metadata, and fetch time in one batched API request.
-- Running the importer without options previews the matches. `--write` upserts metadata into the `attraction_photos` SQLite table.
-- Streamlit attraction cards display the imported image and available attribution, and link to the Commons file page. The app does not call Commons while users browse.
-- The local SQLite database is git-ignored. A fresh checkout must ingest the attraction CSV first, then run the photo importer with `--write` to populate photo records.
+### Photo metadata
 
-### Verified RAG
+`data/scripts/ingest_commons_photos.py` batches reviewed Commons filenames and saves image URL, Commons file page, available author/license metadata, and fetch timestamp into `attraction_photos`. Run with no option to preview; `--write` imports/upserts metadata. Streamlit renders the stored image and available attribution without requesting Commons on each page view. A new local checkout must build SQLite and import the photo records.
 
-- Nine bilingual Markdown source files are available under `data/raw_md`.
-- The verified corpus produces 174 chunks, with 87 English chunks and 87 Arabic chunks.
-- Qdrant stores the verified collection as `rehlaguide_attractions`.
-- `intfloat/multilingual-e5-small` is used for passage and query embeddings.
-- Retrieval supports city, category, language, and maximum-duration metadata filters.
-- Verified retrieval joins live SQLite details so current status, hours, and prices are not stored only in vectors.
+### Supplementary Wikidata tier
 
-### Grounded chat
+- The snapshot in `data/raw_wikidata/` contains approximately 2,400 source records.
+- `fetch_wikidata.py` can refresh the source snapshot and optionally collect Wikipedia lead summaries.
+- `ingest_wikidata.py` cleans and stores records in `unverified_attractions` and can build `rehlaguide_wikidata_unverified` in Qdrant.
+- Records are historical/cultural only. They have no authoritative hour/price schema. Ingestion and retrieval remove/reject operational claims, phone numbers, and verified-attraction duplicates.
+- Answers identify the supplementary tier and recommend checking official sources for current operational details.
 
-- `POST /api/v1/chat` is implemented in `app/api/v1/chat.py`.
-- English and Arabic language detection is implemented.
-- Query parsing supports attraction aliases, cities, categories, and duration filters.
-- Named verified attractions, discovery queries, semantic matches, and unknown queries are routed separately.
-- Deterministic answers are available without an LLM API key.
-- Optional Gemini and Groq providers are supported through environment settings.
-- LLM responses are checked for language compliance and Tier 2 operational-data leakage.
-- Unknown questions return a clear no-matching-data response.
-- Cached answers are invalidated when a referenced verified attraction changes status.
+## Persistence model
 
-### Agent and conversation
+`app/models.py` defines the SQLModel tables. `app/db/database.py:init_db()` creates missing tables without dropping existing rows.
 
-- `app/services/agent_service.py` owns intent routing and a bounded, allowlisted tool dispatcher. When an LLM is configured, it proposes a constrained JSON plan that is validated against a closed Pydantic schema; otherwise a deterministic policy supplies the plan. Only `load_traveler_profile` and `search_travel_knowledge` can execute.
-- `app/services/conversation_service.py` is the shared application service used by FastAPI and Streamlit.
-- `conversation_sessions`, `conversation_messages`, and `traveler_profiles` persist anonymous sessions, ordered user/assistant/tool turns, and structured preferences in SQLite.
-- Recent user/assistant messages are included as conversational context. Follow-up questions can resolve names from the prior answer, including supplementary Wikidata sites.
-- Saved destination and interests can shape broad catalog searches. Preferences are passed to the LLM as user-provided personalization context, never as verified attraction facts.
-- English/Arabic routing, language selection, deterministic fallback, Arabic/English output checks, and the existing Tier 2 operational-data guardrails remain active.
-- The Streamlit session ID is stored in the URL to survive refreshes. The session routes have no authentication; anyone with the ID can read or update that conversation. This is appropriate only for the current prototype.
-- No itinerary tool is registered because deterministic scheduling and replanning are not implemented.
+- `attractions`, `opening_hours`, `ticket_prices`, `attraction_photos`: verified attraction catalog and imagery metadata.
+- `unverified_attractions`: supplementary Wikidata content.
+- `conversation_sessions`, `conversation_messages`, `traveler_profiles`: anonymous session, ordered user/assistant/tool history, and structured traveler preferences.
+- `saved_trip_places`: composite session/attraction key for persistent trip lists.
+- `active_itineraries`: latest generated plan for a session, including settings and serialized response.
+- `analytics_events`: chat, attraction lookup, itinerary generation, and replan events.
 
-### Tier 2 Wikidata pipeline
+Generated `data/rehlaguide.db`, Qdrant files, processed chunks, and model files are local artifacts. Re-ingesting may refresh source-backed data; ordinary application startup only creates missing tables.
 
-- A Wikidata snapshot is stored in `data/raw_wikidata`.
-- The snapshot contains approximately 2,400 source records.
-- `data/scripts/fetch_wikidata.py` can fetch and optionally enrich the snapshot with Wikipedia lead summaries.
-- `data/scripts/ingest_wikidata.py` cleans the snapshot and loads `unverified_attractions` in SQLite.
-- The Tier 2 Qdrant collection is `rehlaguide_wikidata_unverified`.
-- The ingestion pipeline removes modern city records, invalid coordinates, records without substance, and duplicate matches to verified attractions.
-- Tier 2 records are marked unverified and history-only.
-- The validation template rejects hours, prices, fees, admission data, and phone numbers.
-- Tier 2 text is sanitized again at retrieval time before it reaches an answer.
+## FastAPI application
 
-### Analytics
+`app/main.py` registers the health, attraction, chat, itinerary, and analytics routers. The lifespan starts the database tables and optionally warms the embedding model/local Qdrant client (`RAG_WARMUP` setting). The API docs appear at `/docs`.
 
-- Analytics events are stored in the `analytics_events` table.
-- Attraction lookup and chat events record language, data tier, city, referenced attractions, cache status, and latency.
-- `GET /api/v1/analytics/summary` returns query counts, cache rate, latency, language distribution, tier distribution, event types, top cities, and top attractions.
+### Attraction API
 
-### Tests and generated data
+`app/api/v1/attractions.py` supports:
 
-- Phase 1 tests remain in `tests/test_phase1_ingestion.py`.
-- Phase 2 RAG and chat tests are in `tests/test_phase2_rag_and_chat.py`.
-- Wikidata ingestion tests are in `tests/test_wikidata_ingestion.py`.
-- `tests/conftest.py` isolates tests using temporary copies of SQLite and Qdrant and forces the deterministic LLM fallback.
-- Generated local artifacts include `data/rehlaguide.db` (including the 29 imported photo records), `data/processed_chunks.json`, and `data/qdrant_db`.
+- `GET /api/v1/attractions`: optional case-insensitive city/category filters, `max_duration_minutes`, and `is_open`.
+- `GET /api/v1/attractions/{attraction_id}`: verified details and analytics logging.
+- `PATCH /api/v1/attractions/{attraction_id}/status`: status and closure reason update, cache clearing, and stale-chat-cache invalidation. This endpoint has no authentication and is for prototype/development use.
 
-## Not implemented
+### Chat, agent, and conversation
 
-### Itinerary planning
+- `app/api/v1/chat.py` adapts HTTP to `conversation_service.py`.
+- `conversation_service.py` shares the same chat logic with Streamlit, resolves language, manages SQLite sessions/profile/message history, applies cache eligibility, persists turns, and logs analytics.
+- `agent_service.py` applies deterministic policy routing or asks a configured provider for a constrained JSON tool plan. Pydantic validates the plan against an allowlist. The available tools are `load_traveler_profile` and `search_travel_knowledge`; the model cannot invoke arbitrary code, SQL, or URLs.
+- Follow-up place names can be resolved using recent verified/supplementary references. Direct opening-hours questions return a concise verified hours answer.
+- Profile questions return stored destination/duration/travelers/interests/pace/budget and, when available, the active plan summary and stops.
+- Itinerary generation/replanning updates traveler profile fields from the plan settings, and the latest active itinerary is persisted in SQLite.
+- Up to 200 messages are retained per session; recent user/assistant messages (up to 12) are used as context. Tool audit rows are persisted but excluded from natural-language history.
+- Profile/history endpoints are `GET /api/v1/chat/{session_id}`, `PATCH /api/v1/chat/{session_id}/profile`, and `DELETE /api/v1/chat/{session_id}/messages`.
 
-- `app/api/v1/itineraries.py` is empty.
-- No deterministic scheduling engine exists.
-- No geographic clustering, travel buffers, opening-window insertion, last-entry handling, pace rules, or budget-aware itinerary generation exists.
-- No completed-day preservation or closure replanning exists.
-- `ChatResponse` still contains itinerary fields for future use, but the chat endpoint currently returns factual Q&A with `intent="qa_factual"`.
+The session ID is an anonymous bearer-like identifier, not authentication. Streamlit keeps it in the URL so refreshes resume the session. Anyone with that URL/ID can access its data; do not use it for sensitive information.
 
-### Conversation state
+### Retrieval and answer generation
 
-- `session_id` identifies an anonymous SQLite conversation session and is included in responses and analytics.
-- Traveler preferences and up to 200 user/assistant/tool messages per session are persisted in SQLite; the agent uses the most recent 12 user/assistant messages as context.
-- Session profile/history endpoints support reading a conversation, updating preferences, and clearing messages while keeping the profile.
-- Chat routing does not yet create or modify itineraries; profile preferences can guide broad attraction discovery.
+- `query_parsing.py` detects English/Arabic, resolves aliases, and extracts city/category/duration signals.
+- `rag_service.py` separates verified tier retrieval from the supplementary tier, applies filters and score thresholds, joins verified operational facts from SQLite, and caches eligible answers.
+- `vector_store.py` shares the multilingual E5 embedder and local Qdrant client.
+- `llm_service.py` uses deterministic grounded templates when no provider is available, or optional Gemini/Groq calls. Output checks enforce the expected language and prevent operational claims from the unverified tier. Invalid provider output falls back to the deterministic answer.
+- Provider selection is configured by `LLM_PROVIDER`; `none` forces deterministic behavior, `auto` selects configured Gemini/Groq keys, and explicit `gemini`/`groq` settings choose a provider when its key is present.
 
-### User interfaces
+### Itinerary API and algorithm
 
-- `frontend/streamlit.py` now provides Home, Explore, Destinations, Restaurants & Cafés, AI Trip Planner, Admin, and About views.
-- The interface uses the supplied UI reference images for hero sections and follows their navy, gold, cream, card, badge, and map visual language.
-- Explore and Destinations provide filters, attraction cards, open-status badges, add-to-trip actions, and a Folium map.
-- Attraction cards show their Commons image, available author/license credit, and source-page link from SQLite.
-- Main navigation uses a full-width wrapping selector so labels remain readable on smaller screens.
-- The planner view connects its chat panel to the branch's grounded RAG services and displays current traveler preferences.
-- The Admin view displays analytics summary cards, query trends, response tiers, and top destinations from SQLite events.
-- Persistent itinerary cards, live itinerary generation, Arabic RTL layout, and authenticated admin workflows are not implemented.
+`app/api/v1/itineraries.py` exposes saved places, generation, active-plan retrieval, and replanning. `app/services/itinerary_service.py` implements the deterministic algorithm.
 
-### Deployment and operations
+Routes:
 
-- `docker-compose.yml` is empty.
-- No Dockerfile or production deployment configuration exists.
-- No CI/CD workflow is present.
-- CORS remains open to all origins for development.
-- No load or latency benchmark verifies the project targets.
-- No automated ten-case capstone evaluation benchmark exists.
+- `GET /api/v1/itineraries/{session_id}/places`
+- `POST` and `DELETE /api/v1/itineraries/{session_id}/places/{attraction_id}`
+- `POST /api/v1/itineraries` (generate; empty `attraction_ids` means use saved places)
+- `GET /api/v1/itineraries/{session_id}` (latest plan)
+- `POST /api/v1/itineraries/{session_id}/replan` (explicit additions/removals and optional reason)
 
-## Configuration status
+Generation request fields include `session_id`, `destination_city`, `trip_days`, `start_date`, `start_time`, pace (`relaxed`/`moderate`/`packed`), visitor group (`locals`/`foreigners`), response language, traveler count, optional attraction IDs, and optional ticket budget limit.
 
-`.env.example` now documents LLM providers, model names, retrieval thresholds, cache settings, database path, Qdrant path, and collection settings. Copy it to `.env` before adding provider keys.
+Algorithm behavior:
 
-The default `LLM_PROVIDER=auto` uses Gemini when configured, Groq as the next provider when configured, and the deterministic fallback when no key is available. `LLM_PROVIDER=none` forces deterministic behavior.
+1. Load requested/saved attractions with current SQLite status, hours, and ticket rows.
+2. Exclude closed, unknown, or out-of-city attractions and report them.
+3. Order candidate stops using a deterministic nearest-neighbor heuristic on coordinates.
+4. For each day, choose geographically close feasible places, calculate a road-adjusted travel buffer, wait until the next matching opening window if needed, and ensure the visit duration fits before close/normalized last-entry time.
+5. Apply daily active-time limits of 330/450/570 minutes for relaxed/moderate/packed pace.
+6. Estimate ticket cost with the first available ticket record for the selected visitor group, multiplying by traveler count. The amount is marked partial if any scheduled stop has no numeric/recognizable price.
+7. Persist the latest `ItineraryResponse`; replanning rebuilds the schedule using the current catalog and supplied stop additions/removals.
 
-## Verification note
+Important limits:
 
-The existing test-suite result (`87 passed, 11 skipped in 42.84s`) predates the Commons photo importer and is recorded as a baseline. The photo metadata import was completed separately for all 29 manifest entries.
+- One itinerary can include one city only. Streamlit shows a warning and names saved places in other cities that are excluded. The API reports out-of-city IDs as overflow notes.
+- Travel time is an estimate from straight-line coordinates with a road factor and average speed; it is not a route API, live traffic, transit, or travel booking. Map buttons open Google Maps externally.
+- Missing machine-readable opening hours are presented as an explicit 09:00–17:00 assumption. Explicit closure rows and nonmatching known weekday schedules are not treated as missing hours.
+- Costs assume each traveler pays the adult ticket rate and use one catalog ticket row. Student, child, senior, mixed group, transport, meals, and lodging costs are not calculated.
+- Budget limits produce a warning; stops are not automatically removed to fit a limit.
+- Replanning does not preserve completed stops, current location, or actual trip progress. The active itinerary is one latest plan per session; generating another replaces that session's active plan, while the saved-place list remains.
+- Itinerary controls and itinerary cards are not fully translated/RTL even when the response language is Arabic.
 
-## Completion status by project area
+### Analytics API
 
-| Area | Status |
-|---|---|
-| Phase 1 schemas, SQLite, ingestion, and attraction API | Implemented |
-| Verified bilingual chunking and Qdrant indexing | Implemented |
-| Phase 2 retrieval and grounded factual chat | Implemented |
-| Optional LLM providers and guardrails | Implemented |
-| Tier 2 Wikidata ingestion and history-only fallback | Implemented |
-| Analytics API | Implemented |
-| Agent routing, bounded tools, and persistent conversation/profile memory | Implemented for the current local catalog tools |
-| Itinerary generation and replanning | Not implemented |
-| Streamlit traveler frontend | Implemented as a UI and factual-chat surface |
-| Admin dashboard UI | Implemented; expanded backend and authentication remain planned |
-| Docker deployment | Not implemented |
-| Full end-to-end product | Incomplete |
+`analytics_service.py` logs best-effort events for chat, attraction lookup, itinerary plan, and replan. `GET /api/v1/analytics/summary` aggregates event counts, cache rate, average latency, language, tier, event types, cities, and top attractions. It is usage telemetry, not a full admin authorization/audit system.
+
+## Streamlit application
+
+`frontend/streamlit.py` is a single-file UI with service logic kept in the `app/services` modules.
+
+- The top navigation provides Home, Explore places, My trip, AI trip planner, Destinations, Restaurants & cafés, About, and Admin.
+- Home routes to exploration or the saved-trip builder, and has a separate assistant prompt.
+- Explore and Destinations show filters/cards, open/closed status, available Commons images with attribution, detail dialogs, add/remove actions, and a Folium map.
+- Add/remove operations persist to `saved_trip_places`; the card and detail dialog share the same toggle logic.
+- My trip displays persistent stops, one-city warnings, plan settings, daily schedules, empty-day guidance, price estimates, estimated transfers, external map directions, and replan controls.
+- AI trip planner saves preferences and uses the grounded persistent chat service.
+- Restaurants & cafés is static demonstration content. There is no live or verified restaurant catalog.
+- Admin reads the current analytics tables and displays summary cards/charts/top destinations. There is no login, role model, or full admin backend.
+- The language selector controls chat/itinerary response language only. The overall page remains primarily English and has no full RTL translation.
+- UI CSS sets the navy/gold/cream theme, responsive card layout, and primary button contrast. Streamlit's unused top header is hidden so it does not cover the language selector.
+
+## Configuration and local operation
+
+`.env.example` lists LLM keys/model names, retrieval thresholds/cache settings, database/Qdrant paths, collection names, embedding model, and warmup. `.env` is ignored by git.
+
+PowerShell commands from repository root:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+
+# Optional deterministic mode
+$env:LLM_PROVIDER = "none"
+
+# API
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+
+# In a separate terminal, Streamlit
+.\.venv\Scripts\python.exe -m streamlit run frontend\streamlit.py --server.port 8503 --server.fileWatcherType none
+```
+
+The initial vector build downloads the multilingual E5 embedding model (about 500 MB). The API warmup also loads it by default. Local Qdrant holds a process lock on its storage folder; do not run multiple clients against the same local folder concurrently. The Streamlit watcher may print optional `torchvision` inspection noise on Windows with some Transformers versions; `--server.fileWatcherType none` avoids that scan and requires manual app restart after edits.
+
+## Tests and verification
+
+Existing test modules cover Phase 1 ingestion, Phase 2 retrieval/chat, and Wikidata ingestion. Run them after building the local SQLite and Qdrant artifacts:
+
+```powershell
+$env:PYTHONPATH = "."
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+The itinerary engine does not yet have dedicated automated regression cases for overlapping windows, last-entry edge cases, multi-city plans, budget mixes, or mid-trip progress. The documentation does not claim a current full-suite pass for this branch.
+
+## Remaining work
+
+- Multi-city itinerary planning and realistic intercity routing/overnight allocation.
+- Natural-language generation and modification of the active itinerary.
+- Completed-stop/time-delay replanning and traveler-location support.
+- More complete ticket-choice/group budgeting and transportation/meal/lodging estimates.
+- Automated itinerary edge-case and broader evaluation suites.
+- Full Arabic UI translation and RTL presentation.
+- Verified restaurant/café data and API.
+- Authentication, authorization, and protected admin/status operations.
+- Production routing integration, deployment hardening, Docker image/compose setup, CI/CD, and performance monitoring.

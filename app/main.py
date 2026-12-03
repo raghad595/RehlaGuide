@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.analytics import router as analytics_router
 from app.api.v1.attractions import router as attractions_router
 from app.api.v1.chat import router as chat_router
+from app.api.v1.itineraries import router as itineraries_router
 from app.db.database import init_db
 from app.core.config import get_settings
 from app.services.vector_store import close_qdrant_client, embed_query, get_qdrant_client
@@ -45,6 +46,7 @@ app.add_middleware(
 
 app.include_router(attractions_router)
 app.include_router(chat_router)
+app.include_router(itineraries_router)
 app.include_router(analytics_router)
 
 
