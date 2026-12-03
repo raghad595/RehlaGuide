@@ -1,6 +1,6 @@
 # RehlaGuide
 
-RehlaGuide is a bilingual English/Arabic travel guide for Egypt. It combines a verified attraction catalog, grounded question answering, persistent conversation and trip data, and a deterministic one-city itinerary planner. The traveler interface is built with Streamlit; the application API is built with FastAPI.
+RehlaGuide is a bilingual English/Arabic travel guide for Egypt. It combines a verified attraction catalog, grounded question answering, persistent conversation and trip data, and a deterministic itinerary planner. The traveler interface is built with Streamlit; the application API is built with FastAPI.
 
 ## What works now
 
@@ -27,11 +27,15 @@ RehlaGuide is a bilingual English/Arabic travel guide for Egypt. It combines a v
 ### Saved places and itinerary planning
 
 - Travelers can add/remove verified places from **My trip**. The list persists in SQLite per conversation session, including across page refreshes.
-- The planner generates and persists a day-by-day schedule from saved places for one destination city at a time.
+- The planner generates and persists a day-by-day schedule for one city or groups saved places across multiple cities.
+- Multi-city trips start in a selected city and order the remaining schedulable city clusters by geographic proximity. Intercity transfers consume daily pace and split into multiple capped travel days when needed; overnight rest between segments is an explicit assumption.
+- Attractions whose individual visit duration exceeds the selected daily pace are reported with a suggestion to choose a faster pace; they do not block scheduling in later cities.
+- Intercity road, rail, and air durations are generalized coordinate estimates; traveler-selected mode accepts a traveler-entered duration. The API labels every leg with estimate/provider provenance, provider name, retrieval time, and a limitation note.
+- The route provider interface currently uses a deterministic no-network fallback. No live traffic, train timetable, flight schedule, route booking, or intercity fares are connected.
 - Stops are ordered with a geographic nearest-neighbor heuristic and fitted into the opening windows for the selected dates.
 - Closed places are excluded. Missing machine-readable hours use a clearly labeled 09:00–17:00 assumption; places that do not fit are reported.
 - Relaxed, moderate, and packed paces use daily activity limits of 330, 450, and 570 minutes, including estimated travel buffers.
-- Travel-time estimates are derived from coordinates with a road-distance factor and assumed urban speed. Each stop links to a Google Maps search or driving directions.
+- Within-city travel-time estimates are derived from coordinates with a road-distance factor and assumed urban speed. Stop links open Google Maps searches or driving directions; road/rail intercity links open Google Maps externally where available.
 - Ticket estimates use the first available catalog ticket for the selected visitor group and assume every traveler pays the adult rate. Missing prices make the estimate partial.
 - The **Replan itinerary** controls can add/remove saved stops and rebuild the active plan against current closure and opening-hour records.
 - The assistant can report the saved active itinerary, but natural-language chat does not create or modify it; generation and replanning use the Streamlit controls or API.
@@ -55,8 +59,8 @@ Chat, attraction lookups, and itinerary generation/replanning write analytics ev
 
 ## Important behavior and limits
 
-- Each itinerary covers one city. The UI warns about saved places in other cities; intercity travel sequencing, overnight planning, and city-to-city transport are not implemented.
-- Travel times are estimates, not live navigation, traffic, public transit, or booked routes. Google Maps links open externally; RehlaGuide does not fetch route directions.
+- Multi-city itineraries group places by catalog city and estimate intercity legs for road, rail, air, or traveler-entered duration. Long transfers may be split across travel days with an explicit overnight-rest assumption.
+- Intercity travel estimates are not live navigation, traffic, published timetables, fare quotes, or booked routes. Google Maps links open externally; RehlaGuide does not fetch live directions.
 - Budget estimates cover attraction admission only. Transport, meals, lodging, child/student/senior ticket mixes, and incidental costs are not calculated.
 - The budget uses the first available ticket row and treats each traveler as an adult in the selected local/foreign group.
 - Completed-stop preservation and live-location replanning are not implemented.
@@ -211,18 +215,27 @@ Open `http://localhost:8503`. `--server.fileWatcherType none` avoids noisy file-
 
 ## Tests
 
-The repository contains Phase 1 ingestion/API tests, Phase 2 RAG/chat tests, and Wikidata ingestion tests. Generate the local SQLite/Qdrant artifacts first, then run:
+Run the repeatable itinerary checks and print a sample generated schedule:
+
+```powershell
+$env:PYTHONPATH = "."
+.\.venv\Scripts\python.exe -m pytest -v -s tests\test_itinerary_algorithm.py
+```
+
+The suite covers saved places, schedule generation, budget estimates, city filtering, weekday closures, opening-time waits, profile/itinerary persistence, and replanning. Pytest prints the generated Giza schedule. Tests use temporary copies of the local SQLite and Qdrant artifacts; they do not modify the normal app database. The user reports that the earlier itinerary suite passed. Multi-city cases have since been added for road/rail/air estimates, traveler-entered durations, and itinerary persistence/replanning; those new cases still need to be run.
+
+The repository also contains Phase 1 ingestion/API tests, Phase 2 RAG/chat tests, and Wikidata ingestion tests. Generate the local SQLite/Qdrant artifacts first, then run the full suite:
 
 ```powershell
 $env:PYTHONPATH = "."
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-The current itinerary implementation does not yet have a dedicated automated scenario suite. No current full-suite result is asserted here.
+The itinerary suite is focused on deterministic service/API-handler behavior; it does not start the full FastAPI embedding warmup. No current full-suite result is asserted here.
 
-## Documentation and remaining work
+## Documentation and next steps
 
 - [Detailed implementation status](docfile.md)
-- [Project plan and next work](project_plan.md)
+- [Ordered project plan with dependencies and completion checks](project_plan.md)
 
-Remaining work includes multi-city itineraries and intercity travel, natural-language itinerary creation/modification, completed-stop replanning, fuller Arabic RTL UI, a real restaurant catalog, authenticated accounts/admin workflows, production routing and cost data, CI/CD, and container deployment.
+The next work is ordered: (1) run the new multi-city route checks and verify Streamlit refresh persistence, (2) review estimates and decide whether to connect live providers, (3) expand the budget to all ticket classes and trip costs with progress-aware replanning, (4) connect safe itinerary tools to chat, (5) complete Arabic RTL, (6) add a sourced restaurant catalog, (7) add accounts and authorization, (8) establish the evaluation/CI gate, and (9) package and deploy. Agreed product targets and each step's dependencies and completion checks are recorded in [project_plan.md](project_plan.md).

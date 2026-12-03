@@ -4,9 +4,11 @@ This document records what is implemented on `itinerary_algorithm`, how the appl
 
 ## Product status
 
-RehlaGuide currently supports verified attraction browsing, bilingual grounded factual chat, anonymous persistent conversation/profile memory, saved trip places, deterministic one-city itinerary scheduling and replanning, and a Streamlit traveler interface. It also has a supplementary historical-only Wikidata collection and a basic analytics dashboard/API.
+RehlaGuide currently supports verified attraction browsing, bilingual grounded factual chat, anonymous persistent conversation/profile memory, saved trip places, deterministic one-city and prototype multi-city itinerary scheduling/replanning, and a Streamlit traveler interface. It also has a supplementary historical-only Wikidata collection and a basic analytics dashboard/API.
 
-Natural-language chat does not invoke the itinerary planner. Travelers generate and modify plans from **My trip** in Streamlit or through the itinerary API. Multi-city scheduling, user authentication, a live routing provider, restaurant data, and production deployment are not implemented.
+Natural-language chat does not invoke the itinerary planner. Travelers generate and modify plans from **My trip** in Streamlit or through the itinerary API. Product scope requires multi-city travel across road, rail, air, and traveler-selected modes, a full trip budget for every ticket class plus transport/meals/lodging where sourced, and Streamlit as the current UI. Live route providers, timetables, fares, user authentication, restaurant data, and production deployment are not implemented.
+
+The initial acceptance targets are recorded in [project_plan.md](project_plan.md): operational facts carry source and verification dates and are flagged for review after 90 days; photos retain creator/license attribution where available; anonymous trip data is minimized and treated as prototype-only until authentication exists; warmed local p95 targets are 1 second for catalog reads, 2 seconds for deterministic itinerary generation, and 10 seconds for provider-backed chat. These are targets, not measured guarantees. The UI/API must distinguish catalog-verified facts, coordinate-derived estimates, and provider-sourced data with provider and retrieval time.
 
 ## Source data and trust tiers
 
@@ -90,24 +92,28 @@ Routes:
 - `GET /api/v1/itineraries/{session_id}` (latest plan)
 - `POST /api/v1/itineraries/{session_id}/replan` (explicit additions/removals and optional reason)
 
-Generation request fields include `session_id`, `destination_city`, `trip_days`, `start_date`, `start_time`, pace (`relaxed`/`moderate`/`packed`), visitor group (`locals`/`foreigners`), response language, traveler count, optional attraction IDs, and optional ticket budget limit.
+Generation request fields include `session_id`, `destination_city` (destination in one-city mode or starting city in multi-city mode), `trip_days`, `start_date`, `start_time`, pace (`relaxed`/`moderate`/`packed`), visitor group (`locals`/`foreigners`), response language, traveler count, optional attraction IDs and ticket budget limit, `include_all_cities`, `intercity_transport_mode` (`road`, `rail`, `air`, or `traveler_selected`), and optional `traveler_selected_minutes`.
 
 Algorithm behavior:
 
 1. Load requested/saved attractions with current SQLite status, hours, and ticket rows.
-2. Exclude closed, unknown, or out-of-city attractions and report them.
-3. Order candidate stops using a deterministic nearest-neighbor heuristic on coordinates.
-4. For each day, choose geographically close feasible places, calculate a road-adjusted travel buffer, wait until the next matching opening window if needed, and ensure the visit duration fits before close/normalized last-entry time.
+2. Exclude closed and unknown attractions. In single-city mode, also exclude out-of-city attractions and report them; in multi-city mode, retain and group them by catalog city.
+3. Order city groups from the requested starting city by nearest centroid; order stops within each city using a deterministic nearest-neighbor heuristic.
+4. In multi-city mode, add a labeled intercity leg when moving to a new city. Long legs split into daily segments within the selected pace; the fallback explicitly assumes an overnight rest between segments. Schedule feasible visits after arrival, calculate local road-adjusted travel buffers, wait until opening if needed, and fit each visit before close/last-entry time.
 5. Apply daily active-time limits of 330/450/570 minutes for relaxed/moderate/packed pace.
 6. Estimate ticket cost with the first available ticket record for the selected visitor group, multiplying by traveler count. The amount is marked partial if any scheduled stop has no numeric/recognizable price.
 7. Persist the latest `ItineraryResponse`; replanning rebuilds the schedule using the current catalog and supplied stop additions/removals.
 
 Important limits:
 
-- One itinerary can include one city only. Streamlit shows a warning and names saved places in other cities that are excluded. The API reports out-of-city IDs as overflow notes.
-- Travel time is an estimate from straight-line coordinates with a road factor and average speed; it is not a route API, live traffic, transit, or travel booking. Map buttons open Google Maps externally.
+- Multi-city scheduling is an initial deterministic estimate. City ordering uses nearest centroids and does not model traveler preferences beyond the starting city, airport/station access, lodging, or published schedules. Multi-day road/rail/air transfer splits assume an overnight rest but do not select or price accommodation.
+- A place whose individual visit duration exceeds the selected pace capacity is reported as unschedulable for that request and skipped, allowing later city groups to proceed. For example, an 8-hour visit requires packed pace (9.5-hour limit) in the current engine.
+- Road estimates use centroid distance and a generalized road/speed factor. Rail and air estimates use generalized distance/speed plus fixed transfer buffers, not Egyptian train or flight timetables. Traveler-selected mode uses the duration entered by the traveler. Every leg is labeled `source_type=estimate`, names the coordinate fallback, includes a retrieval timestamp and limitation note, and does not claim a provider route.
+- No live route provider is connected. Candidates reviewed for a future adapter are Google Routes (road and transit with billing and data storage restrictions), Transitland (transit with feed-dependent Egypt coverage, API key, quotas, and attribution), Amadeus (flight offers, free test quota then paid production overage), and Egyptian National Railways' official booking portal (no published route-planning API contract found).
+- Single-city mode retains the existing behavior: Streamlit warns about saved places in other cities and the API reports them as excluded.
+- Within-city travel time is an estimate from straight-line coordinates with a road factor and average speed; it is not live traffic or a route API. Map buttons open Google Maps externally.
 - Missing machine-readable opening hours are presented as an explicit 09:00–17:00 assumption. Explicit closure rows and nonmatching known weekday schedules are not treated as missing hours.
-- Costs assume each traveler pays the adult ticket rate and use one catalog ticket row. Student, child, senior, mixed group, transport, meals, and lodging costs are not calculated.
+- Current costs use one catalog ticket row and assume each traveler pays the adult ticket rate. Student, child, senior, mixed-group, transport, meals, and lodging costs are not calculated yet, despite being part of the accepted product target.
 - Budget limits produce a warning; stops are not automatically removed to fit a limit.
 - Replanning does not preserve completed stops, current location, or actual trip progress. The active itinerary is one latest plan per session; generating another replaces that session's active plan, while the saved-place list remains.
 - Itinerary controls and itinerary cards are not fully translated/RTL even when the response language is Arabic.
@@ -124,7 +130,7 @@ Important limits:
 - Home routes to exploration or the saved-trip builder, and has a separate assistant prompt.
 - Explore and Destinations show filters/cards, open/closed status, available Commons images with attribution, detail dialogs, add/remove actions, and a Folium map.
 - Add/remove operations persist to `saved_trip_places`; the card and detail dialog share the same toggle logic.
-- My trip displays persistent stops, one-city warnings, plan settings, daily schedules, empty-day guidance, price estimates, estimated transfers, external map directions, and replan controls.
+- My trip displays persistent stops, one/all-city scope, starting city, transport estimate selection or traveler-entered duration, city order, daily schedules, intercity legs, empty-day guidance, price estimates, external map directions, and replan controls.
 - AI trip planner saves preferences and uses the grounded persistent chat service.
 - Restaurants & cafés is static demonstration content. There is no live or verified restaurant catalog.
 - Admin reads the current analytics tables and displays summary cards/charts/top destinations. There is no login, role model, or full admin backend.
@@ -156,23 +162,22 @@ The initial vector build downloads the multilingual E5 embedding model (about 50
 
 ## Tests and verification
 
-Existing test modules cover Phase 1 ingestion, Phase 2 retrieval/chat, and Wikidata ingestion. Run them after building the local SQLite and Qdrant artifacts:
+`tests/test_itinerary_algorithm.py` covers saved places, schedules, costs, weekday closures, multiple opening sessions, opening-time insertion, last entry, visit-window fit, pace including travel buffers, missing prices, empty/overflow days, profile/active-plan persistence, and replanning. Multi-city cases were added for mode estimates and replan persistence. The user reports the earlier itinerary suite passed; the new multi-city cases have not yet been run. Run it to see a printed sample itinerary:
+
+```powershell
+$env:PYTHONPATH = "."
+.\.venv\Scripts\python.exe -m pytest -v -s tests\test_itinerary_algorithm.py
+```
+
+It uses the repository fixture's temporary database/Qdrant copies and calls itinerary handlers/services directly, avoiding the API embedding warmup. Existing test modules also cover Phase 1 ingestion, Phase 2 retrieval/chat, and Wikidata ingestion. Run them after building local SQLite and Qdrant artifacts:
 
 ```powershell
 $env:PYTHONPATH = "."
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-The itinerary engine does not yet have dedicated automated regression cases for overlapping windows, last-entry edge cases, multi-city plans, budget mixes, or mid-trip progress. The documentation does not claim a current full-suite pass for this branch.
+The tests cover the deterministic coordinate fallback, not live route-provider behavior. Mixed ticket groups and completed-stop progress remain unimplemented. API-level persistence is covered; survival through a browser/Streamlit refresh still needs a manual check. The documentation does not claim a full-suite pass for this branch.
 
 ## Remaining work
 
-- Multi-city itinerary planning and realistic intercity routing/overnight allocation.
-- Natural-language generation and modification of the active itinerary.
-- Completed-stop/time-delay replanning and traveler-location support.
-- More complete ticket-choice/group budgeting and transportation/meal/lodging estimates.
-- Automated itinerary edge-case and broader evaluation suites.
-- Full Arabic UI translation and RTL presentation.
-- Verified restaurant/café data and API.
-- Authentication, authorization, and protected admin/status operations.
-- Production routing integration, deployment hardening, Docker image/compose setup, CI/CD, and performance monitoring.
+The ordered roadmap is in [project_plan.md](project_plan.md). In brief: verify refresh persistence; validate the multi-city mode-estimate workflow; choose any live routing providers after reviewing cost and terms; finish cost/progress-aware replanning; connect itinerary actions to chat; complete Arabic RTL; add sourced restaurant data; secure accounts/admin operations; establish evaluation and CI; then package and deploy.

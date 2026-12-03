@@ -1,6 +1,6 @@
 from datetime import date, datetime, time
 from typing import Dict, List, Optional, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # --- 1. ATTRACTION DATA CONTRACTS (/api/v1/attractions) ---
 
@@ -87,6 +87,22 @@ class ScheduledStop(BaseModel):
     estimated_cost_egp: Optional[float] = None
     map_url: Optional[str] = None
 
+class IntercityLeg(BaseModel):
+    from_city: str
+    to_city: str
+    transport_mode: Literal["road", "rail", "air", "traveler_selected"]
+    travel_minutes: int
+    total_travel_minutes: Optional[int] = None
+    segment_number: int = 1
+    segment_count: int = 1
+    distance_km: float
+    source_type: Literal["estimate", "provider"] = "estimate"
+    provider: str
+    retrieved_at: datetime
+    note: str
+    map_url: Optional[str] = None
+
+
 class DayItinerary(BaseModel):
     day_number: int
     day_title: str
@@ -95,6 +111,7 @@ class DayItinerary(BaseModel):
     stops: List[ScheduledStop]
     unscheduled_notes: Optional[str] = None
     estimated_budget_egp: Optional[float] = None
+    intercity_leg: Optional[IntercityLeg] = None
 
 class ItineraryResponse(BaseModel):
     itinerary_id: str
@@ -109,6 +126,12 @@ class ItineraryResponse(BaseModel):
     budget_estimate_complete: bool = False
     budget_limit_egp: Optional[float] = None
     route_method: str = "straight-line distance estimate"
+    city_sequence: List[str] = Field(default_factory=list)
+    intercity_transport_mode: Literal["road", "rail", "air", "traveler_selected"] = "road"
+    traveler_selected_minutes: Optional[int] = None
+    intercity_legs: List[IntercityLeg] = Field(default_factory=list)
+    includes_multiple_cities: bool = False
+    include_all_cities: bool = False
     generated_at: datetime = Field(default_factory=lambda: datetime.now().astimezone())
 
 
@@ -124,6 +147,15 @@ class ItineraryGenerateRequest(BaseModel):
     travelers: int = Field(default=1, ge=1, le=20)
     attraction_ids: List[str] = Field(default_factory=list, max_length=60)
     budget_limit_egp: Optional[float] = Field(default=None, ge=0)
+    include_all_cities: bool = False
+    intercity_transport_mode: Literal["road", "rail", "air", "traveler_selected"] = "road"
+    traveler_selected_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
+
+    @model_validator(mode="after")
+    def require_traveler_duration(self):
+        if self.intercity_transport_mode == "traveler_selected" and self.traveler_selected_minutes is None:
+            raise ValueError("traveler_selected_minutes is required for traveler-selected transport.")
+        return self
 
 
 class ItineraryReplanRequest(BaseModel):

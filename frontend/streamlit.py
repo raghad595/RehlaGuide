@@ -662,7 +662,7 @@ def trip_page() -> None:
         excluded = " · ".join(f"{city}: {', '.join(names)}" for city, names in groups.items())
         st.info(
             f"This itinerary covers {destination} only. These saved places in other cities are not included: {excluded}. "
-            "Generate a separate plan for each city; multi-city routing and intercity travel planning are not supported yet."
+            "Choose another destination city and generate a separate plan for those places."
         )
     if build:
         city_ids = [place["id"] for place in selected if place["city"].casefold() == destination.casefold()]
@@ -675,6 +675,12 @@ def trip_page() -> None:
         )
         with Session(engine) as session:
             active_itinerary = itinerary_service.generate(session, request)
+    if active_itinerary and active_itinerary.includes_multiple_cities:
+        st.warning(
+            "Your saved plan was created in multi-city mode. Choose one destination city and generate a new plan; "
+            "your saved places will remain available."
+        )
+        active_itinerary = None
     if active_itinerary:
         st.markdown("### Your scheduled plan")
         if active_itinerary.estimated_budget_egp is None:
@@ -707,7 +713,11 @@ def trip_page() -> None:
         with st.form("replan_itinerary_form"):
             current_ids = [stop.attraction_id for day in active_itinerary.days for stop in day.stops]
             removed = st.multiselect("Remove places before replanning", current_ids)
-            other_saved = [place["id"] for place in selected if place["id"] not in current_ids]
+            other_saved = [
+                place["id"] for place in selected
+                if place["id"] not in current_ids
+                and place["city"].casefold() == active_itinerary.destination_city.casefold()
+            ]
             added = st.multiselect("Add saved places", other_saved)
             reason = st.text_input("What changed? (optional)", placeholder="For example, one site is closed today")
             replan_submit = st.form_submit_button("Replan itinerary", icon=":material/refresh:")

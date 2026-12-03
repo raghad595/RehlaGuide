@@ -16,6 +16,7 @@ from app.schemas import (
     ItineraryResponse, SavedTripPlaceResponse, ScheduledStop,
 )
 from app.services import analytics_service
+from app.services.routing_service import get_intercity_leg
 
 PACE_MINUTES = {"relaxed": 330, "moderate": 450, "packed": 570}
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -183,6 +184,42 @@ def _select_day_candidate(
     return attraction, start, end, transit, assumed
 
 
+def _city_centroid(attractions: list[Attraction]) -> tuple[float, float]:
+    return (
+        sum(item.latitude for item in attractions) / len(attractions),
+        sum(item.longitude for item in attractions) / len(attractions),
+    )
+
+
+def _order_city_groups(
+    attractions: list[Attraction], start_city: str,
+) -> list[tuple[str, list[Attraction]]]:
+    grouped: dict[str, list[Attraction]] = {}
+    for attraction in attractions:
+        grouped.setdefault(attraction.city, []).append(attraction)
+    groups = [(city, _sort_nearest(places)) for city, places in grouped.items()]
+    if not groups:
+        return []
+    first = next((group for group in groups if group[0].casefold() == start_city.casefold()), groups[0])
+    ordered = [first]
+    remaining = [group for group in groups if group is not first]
+    while remaining:
+        last_center = _city_centroid(ordered[-1][1])
+        next_group = min(
+            remaining,
+            key=lambda group: _travel_minutes(
+                type("CityPoint", (), {"latitude": last_center[0], "longitude": last_center[1]})(),
+                type("CityPoint", (), {
+                    "latitude": _city_centroid(group[1])[0],
+                    "longitude": _city_centroid(group[1])[1],
+                })(),
+            ),
+        )
+        ordered.append(next_group)
+        remaining.remove(next_group)
+    return ordered
+
+
 def _build_itinerary(db: Session, request: ItineraryGenerateRequest, extra_notes: Optional[list[str]] = None) -> ItineraryResponse:
     requested_ids = list(dict.fromkeys(value.upper() for value in request.attraction_ids))
     if not requested_ids:
@@ -192,23 +229,39 @@ def _build_itinerary(db: Session, request: ItineraryGenerateRequest, extra_notes
     found = {row.attraction_id: row for row in db.exec(stmt).all()}
     notes = list(extra_notes or [])
     valid: list[Attraction] = []
+    pace_capacity = PACE_MINUTES[request.pace]
     for attraction_id in requested_ids:
         place = found.get(attraction_id)
         if place is None:
             notes.append(f"{attraction_id} was skipped because it is not in the verified catalog.")
         elif not place.is_open:
             notes.append(f"{place.name_en} was skipped because it is marked closed: {place.closure_reason or 'closure status'}.")
-        elif place.city.casefold() != request.destination_city.casefold():
+        elif not request.include_all_cities and place.city.casefold() != request.destination_city.casefold():
             notes.append(f"{place.name_en} was skipped because it is in {place.city}, not {request.destination_city}.")
+        elif max(15, place.visit_duration_minutes) > pace_capacity:
+            notes.append(
+                f"{place.name_en} was not scheduled because its {place.visit_duration_minutes}-minute visit "
+                f"exceeds the selected {request.pace} daily limit of {pace_capacity} minutes. "
+                "Choose a faster pace or a shorter visit duration."
+            )
         else:
             valid.append(place)
-    pending = _sort_nearest(valid)
+    city_groups = _order_city_groups(valid, request.destination_city) if request.include_all_cities else (
+        [(request.destination_city, _sort_nearest(valid))] if valid else []
+    )
+    planned_city_sequence: list[str] = []
     days: list[DayItinerary] = []
+    intercity_legs = []
     estimate_complete = True
     total_budget = 0.0
     has_budget_amount = False
     limit_hit = False
-    pace_capacity = PACE_MINUTES[request.pace]
+    city_index = 0
+    previous_city: Optional[str] = None
+    previous_center: Optional[tuple[float, float]] = None
+    active_route = None
+    remaining_route_minutes = 0
+    route_segment_number = 0
 
     for day_number in range(1, request.trip_days + 1):
         day_date = request.start_date + timedelta(days=day_number - 1)
@@ -219,7 +272,75 @@ def _build_itinerary(db: Session, request: ItineraryGenerateRequest, extra_notes
         day_budget = 0.0
         day_has_cost = False
         day_assumptions = False
-        while pending:
+        day_leg = None
+        while city_index < len(city_groups) and not city_groups[city_index][1]:
+            city_index += 1
+        while city_index < len(city_groups):
+            current_city, pending = city_groups[city_index]
+            current_center = _city_centroid(pending)
+            if active_route is None and previous_city is not None and previous_city != current_city:
+                candidate_route = get_intercity_leg(
+                    previous_city, current_city, previous_center, current_center,
+                    request.intercity_transport_mode, request.traveler_selected_minutes,
+                )
+                route_segment_count = math.ceil(candidate_route.travel_minutes / pace_capacity)
+                final_segment_minutes = candidate_route.travel_minutes - pace_capacity * (route_segment_count - 1)
+                shortest_visit_minutes = min(max(15, place.visit_duration_minutes) for place in pending)
+                minimum_days_to_visit = route_segment_count + int(
+                    final_segment_minutes + shortest_visit_minutes > pace_capacity
+                )
+                days_remaining = request.trip_days - day_number + 1
+                if days_remaining < minimum_days_to_visit:
+                    notes.append(
+                        f"{current_city} was left out of the scheduled route: its estimated "
+                        f"{candidate_route.travel_minutes // 60}h {candidate_route.travel_minutes % 60}m "
+                        f"transfer needs {route_segment_count} travel day(s) and there is not enough time "
+                        f"for a visit afterward; only {days_remaining} trip day(s) remain."
+                    )
+                    city_index += 1
+                    continue
+                active_route = candidate_route
+                route_segment_count = math.ceil(active_route.travel_minutes / pace_capacity)
+                active_route = active_route.model_copy(update={
+                    "total_travel_minutes": active_route.travel_minutes,
+                    "segment_count": route_segment_count,
+                })
+                intercity_legs.append(active_route)
+                remaining_route_minutes = active_route.travel_minutes
+                route_segment_number = 0
+            if not planned_city_sequence or planned_city_sequence[-1] != current_city:
+                planned_city_sequence.append(current_city)
+            if active_route is not None:
+                route_segment_number += 1
+                active = min(remaining_route_minutes, pace_capacity)
+                remaining_route_minutes -= active
+                segment_count = active_route.segment_count
+                segment_note = active_route.note
+                if segment_count > 1:
+                    segment_note += " A multi-day transfer is assumed, with an overnight rest between travel days."
+                day_leg = active_route.model_copy(update={
+                    "travel_minutes": active,
+                    "total_travel_minutes": active_route.travel_minutes,
+                    "segment_number": route_segment_number,
+                    "segment_count": segment_count,
+                    "note": segment_note,
+                })
+                arrival_minutes = request.start_time.hour * 60 + request.start_time.minute + active
+                arrival_minutes = min(arrival_minutes, 23 * 60 + 59)
+                cursor = time(arrival_minutes // 60, arrival_minutes % 60)
+                if remaining_route_minutes == 0:
+                    previous_city = current_city
+                    previous_center = current_center
+            else:
+                previous_city = current_city
+                previous_center = current_center
+            city_label = current_city
+            break
+        else:
+            current_city, pending = previous_city or request.destination_city, []
+            city_label = current_city
+
+        while pending and active <= pace_capacity and remaining_route_minutes == 0:
             picked = _select_day_candidate(pending, cursor, last_place, day_date, active, pace_capacity)
             if picked is None:
                 break
@@ -265,7 +386,7 @@ def _build_itinerary(db: Session, request: ItineraryGenerateRequest, extra_notes
             pending.remove(place)
         total_budget += day_budget
         day_notes = []
-        if not stops:
+        if not stops and day_leg is None:
             day_notes.append("No additional saved places for this destination were available to schedule on this day.")
         if day_assumptions:
             day_notes.append("Some places had no machine-readable verified hours; a 09:00–17:00 window was assumed.")
@@ -277,13 +398,20 @@ def _build_itinerary(db: Session, request: ItineraryGenerateRequest, extra_notes
                 f"اليوم {day_number} · {day_date.isoformat()}"
                 if request.language == "ar" else f"Day {day_number} · {day_date.isoformat()}"
             ),
-            city_or_zone=request.destination_city,
+            city_or_zone=city_label,
             total_active_minutes=active,
             stops=stops,
             unscheduled_notes=" ".join(day_notes) if day_notes else None,
             estimated_budget_egp=round(day_budget, 2) if day_has_cost else None,
+            intercity_leg=day_leg,
         ))
-    for place in pending:
+        if city_index < len(city_groups) and not city_groups[city_index][1]:
+            city_index += 1
+        if remaining_route_minutes == 0:
+            active_route = None
+
+    unscheduled = [place for _, group in city_groups for place in group]
+    for place in unscheduled:
         scheduled_dates = [request.start_date + timedelta(days=offset) for offset in range(request.trip_days)]
         closed_all_days = True
         for visit_date in scheduled_dates:
@@ -295,6 +423,12 @@ def _build_itinerary(db: Session, request: ItineraryGenerateRequest, extra_notes
             notes.append(f"{place.name_en} was not scheduled because verified hours show it is closed on the selected dates.")
         else:
             notes.append(f"{place.name_en} could not fit into the selected days and opening windows.")
+    if active_route is not None and remaining_route_minutes > 0:
+        notes.append(
+            f"The {active_route.from_city} to {active_route.to_city} transfer needs "
+            f"{math.ceil(remaining_route_minutes / pace_capacity)} more travel day(s); "
+            "the selected trip ends before arrival."
+        )
     if limit_hit and not any("budget limit" in note.lower() for note in notes):
         notes.append("Estimated entry fees exceed your budget limit; transport, meals and accommodation are not included.")
     if not requested_ids:
@@ -306,15 +440,33 @@ def _build_itinerary(db: Session, request: ItineraryGenerateRequest, extra_notes
         language=request.language,
         pace=request.pace,
         visitor_group=request.visitor_group,
-        assumptions_made=["Travel time is a road-adjusted estimate from coordinates, not live traffic or a booked route.",
-                          "Budget uses the first available catalog ticket and assumes each traveler pays the adult rate.",
-                          "Budget covers estimated attraction entry fees only; meals, transport, and lodging are excluded."],
+        assumptions_made=[
+            "Within-city travel time is a road-adjusted coordinate estimate, not live traffic or a booked route.",
+            *(["Intercity durations are generalized coordinate estimates for the selected mode, not live routes, schedules, or fares."]
+              if intercity_legs else []),
+            *(["Long intercity transfers are split across days and assume overnight rest; accommodation is not selected or priced."]
+              if any(leg.segment_count > 1 for leg in intercity_legs) else []),
+            *(["Traveler-selected intercity durations are entered by the traveler and are not independently verified."]
+              if any(leg.transport_mode == "traveler_selected" for leg in intercity_legs) else []),
+            "Budget uses the first available catalog ticket and assumes each traveler pays the adult rate.",
+            "Budget covers estimated attraction entry fees only; meals, transport, and lodging are excluded.",
+        ],
         days=days,
         overflow_suggestions=notes,
         estimated_budget_egp=round(total_budget, 2) if has_budget_amount else None,
         budget_estimate_complete=estimate_complete,
         budget_limit_egp=request.budget_limit_egp,
-        route_method="road-adjusted coordinate estimate; no live traffic provider",
+        route_method=(
+            "Coordinate-based intercity estimates; no live route, timetable, or booking provider"
+            if request.include_all_cities else
+            "road-adjusted coordinate estimate; no live traffic provider"
+        ),
+        city_sequence=planned_city_sequence,
+        intercity_transport_mode=request.intercity_transport_mode,
+        traveler_selected_minutes=request.traveler_selected_minutes,
+        intercity_legs=intercity_legs,
+        includes_multiple_cities=request.include_all_cities and len(city_groups) > 1,
+        include_all_cities=request.include_all_cities,
     )
     return response
 
@@ -388,6 +540,9 @@ def replan(db: Session, session_id: str, changes: ItineraryReplanRequest) -> Iti
         start_date=row.start_date, start_time=time.fromisoformat(row.start_time), pace=row.pace,
         visitor_group=row.visitor_group, language=row.language, travelers=row.travelers, attraction_ids=ids,
         budget_limit_egp=row.budget_limit_egp,
+        include_all_cities=bool((row.itinerary_json or {}).get("include_all_cities", False)),
+        intercity_transport_mode=(row.itinerary_json or {}).get("intercity_transport_mode", "road"),
+        traveler_selected_minutes=(row.itinerary_json or {}).get("traveler_selected_minutes"),
     )
     notes = [f"Replanned: {changes.reason.strip()}" if changes.reason else "Schedule recalculated against current attraction status and opening hours."]
     response = _build_itinerary(db, request, notes)
