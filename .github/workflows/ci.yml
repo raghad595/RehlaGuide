@@ -1,0 +1,57 @@
+name: RehlaGuide CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build local data and run tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      LLM_PROVIDER: none
+      DATABASE_PATH: ${{ github.workspace }}/data/rehlaguide.db
+      QDRANT_PATH: ${{ github.workspace }}/data/qdrant_db
+      PYTHONPATH: ${{ github.workspace }}
+      HF_HOME: ${{ runner.temp }}/huggingface
+      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Cache the embedding model
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/huggingface
+          key: ${{ runner.os }}-multilingual-e5-small-v1
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+
+      - name: Build the local SQL catalog
+        run: python data/scripts/ingest_sql.py
+
+      - name: Build the local vector index
+        run: python data/scripts/ingest_vectors.py
+
+      - name: Check Python syntax
+        run: python -m compileall -q app frontend tests
+
+      - name: Run automated tests
+        run: python -m pytest -v

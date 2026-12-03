@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
 from sqlmodel import Session, col, select
@@ -38,11 +39,37 @@ def log_event(
         log.exception("failed to log analytics event")
 
 
-def summarize(session: Session, event_type: Optional[str] = None, top_n: int = 5) -> AnalyticsSummaryResponse:
-    stmt = select(AnalyticsEvent)
+def _event_in_window(event: AnalyticsEvent, since_days: Optional[int]) -> bool:
+    if since_days is None:
+        return True
+    timestamp = event.timestamp
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp >= datetime.now(timezone.utc) - timedelta(days=since_days)
+
+
+def list_events(
+    session: Session, *, since_days: Optional[int] = None,
+    event_type: Optional[str] = None, limit: int = 500,
+) -> list[AnalyticsEvent]:
+    """Return recent dashboard-safe events; session identifiers stay server-side."""
+    stmt = select(AnalyticsEvent).order_by(col(AnalyticsEvent.timestamp).desc())
     if event_type:
         stmt = stmt.where(AnalyticsEvent.event_type == event_type)
     events = session.exec(stmt).all()
+    if since_days is not None:
+        events = [event for event in events if _event_in_window(event, since_days)]
+    return events[:max(1, min(limit, 5000))]
+
+
+def summarize(
+    session: Session, event_type: Optional[str] = None, top_n: int = 5,
+    since_days: Optional[int] = None,
+) -> AnalyticsSummaryResponse:
+    stmt = select(AnalyticsEvent)
+    if event_type:
+        stmt = stmt.where(AnalyticsEvent.event_type == event_type)
+    events = [event for event in session.exec(stmt).all() if _event_in_window(event, since_days)]
     total = len(events)
 
     attraction_counts = Counter(aid for e in events for aid in (e.attraction_ids_json or []))

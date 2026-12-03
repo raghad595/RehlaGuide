@@ -6,7 +6,7 @@ import base64
 import html
 import os
 import uuid
-from datetime import date, time
+from datetime import date, time, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
@@ -25,7 +25,8 @@ from streamlit_folium import st_folium
 from app.db.database import engine, init_db
 from app.models import Attraction, AnalyticsEvent
 from app.schemas import (
-    ChatRequest, ItineraryGenerateRequest, ItineraryReplanRequest, TravelerProfileUpdate,
+    ChatRequest, ItineraryGenerateRequest, ItineraryProgressUpdate, ItineraryReplanRequest,
+    TravelerCounts, TripCostInput, TravelerProfileUpdate,
 )
 from app.services import analytics_service, conversation_service, itinerary_service
 from app.services.attraction_service import load_details
@@ -307,7 +308,8 @@ def place_card(place: Dict[str, Any]) -> None:
         else:
             st.markdown('<div class="feature-icon">✦</div>', unsafe_allow_html=True)
         st.markdown(f'<span class="pill {status}">{status_label}</span><h3>{html.escape(place["name_en"])}</h3>', unsafe_allow_html=True)
-        st.markdown(f'<div class="place-meta">📍 {html.escape(place["city"])} · ⏱ {place["duration"]} min</div>', unsafe_allow_html=True)
+        duration_label = "Full-day destination" if place["duration"] >= 1440 else f"about {place['duration']} min"
+        st.markdown(f'<div class="place-meta">📍 {html.escape(place["city"])} · ⏱ {html.escape(duration_label)}</div>', unsafe_allow_html=True)
         if place.get("closure_reason"):
             st.markdown(f'<div class="status-note">{html.escape(place["closure_reason"])}</div>', unsafe_allow_html=True)
         a, b = st.columns(2)
@@ -334,7 +336,10 @@ def show_attraction_details(attraction_id: str) -> None:
     st.caption(f"{detail.name_ar} · {detail.city} · {detail.category}")
     if not detail.is_open:
         st.warning(f"Currently closed: {detail.closure_reason or 'reason not specified'}")
-    st.write(f"Suggested visit: {detail.visit_duration_minutes} minutes")
+    if detail.visit_duration_minutes >= 1440:
+        st.write("Suggested visit: Full-day destination; time depends on the activities you choose.")
+    else:
+        st.write(f"Suggested visit: about {detail.visit_duration_minutes} minutes")
     if detail.official_url:
         st.link_button("Open official site", detail.official_url)
     st.markdown("**Opening hours**")
@@ -563,7 +568,7 @@ def planner_page() -> None:
         interests = st.multiselect("Interests", ["History", "Museums", "Local food", "Cafés", "Beaches", "Nature", "Shopping"], key="planner_interests")
         pace = st.select_slider("Pace", options=["Relaxed", "Moderate", "Packed"], key="planner_pace")
         budget = st.selectbox("Budget", ["Low", "Medium", "High"], key="planner_budget")
-        st.warning("Itinerary generation is not implemented yet. These preferences can guide attraction questions, but they do not create a schedule or calculate a trip budget.")
+        st.info("To build a day-by-day schedule and estimate tickets plus optional trip costs, save places and open My trip.")
         if st.button("Save preferences", icon=":material/bookmark:", width="stretch", key="save_planner_profile"):
             save_planner_profile()
             st.toast("Trip preferences saved to this conversation.")
@@ -623,7 +628,8 @@ def trip_page() -> None:
             left, middle, right = st.columns([3, 2, 1])
             with left:
                 st.subheader(place["name_en"])
-                st.caption(f"{place['city']} · {place['category']} · about {place['duration']} minutes")
+                duration_label = "full-day destination" if place["duration"] >= 1440 else f"about {place['duration']} minutes"
+                st.caption(f"{place['city']} · {place['category']} · {duration_label}")
             with middle:
                 if st.button("View details", key=f"trip_detail_{place['id']}"):
                     show_attraction_details(place["id"])
@@ -651,8 +657,25 @@ def trip_page() -> None:
         start_time = st.time_input("Start time", value=time(9, 0), format="24h")
         pace = st.selectbox("Daily pace", ["relaxed", "moderate", "packed"], index=1)
         visitor_group = st.selectbox("Ticket pricing", ["foreigners", "locals"])
-        travelers = st.number_input("Travelers", min_value=1, max_value=20, value=int(st.session_state.get("planner_travelers", 2)))
-        budget_limit = st.number_input("Optional ticket budget limit (EGP)", min_value=0.0, value=0.0, step=500.0)
+        st.markdown("**Traveler ticket classes**")
+        group_cols = st.columns(5)
+        adults = group_cols[0].number_input("Adults", min_value=0, max_value=20, value=max(1, int(st.session_state.get("planner_travelers", 2))), key="trip_adults")
+        under6 = group_cols[1].number_input("Children under 6", min_value=0, max_value=20, value=0, key="trip_under6")
+        children = group_cols[2].number_input("Children 6–12", min_value=0, max_value=20, value=0, key="trip_children")
+        students = group_cols[3].number_input("Students", min_value=0, max_value=20, value=0, key="trip_students")
+        seniors = group_cols[4].number_input("Seniors", min_value=0, max_value=20, value=0, key="trip_seniors")
+        st.caption(f"Party size: {int(adults + under6 + children + students + seniors)} / 20")
+        st.markdown("**Optional trip costs** · traveler estimates, shown separately from verified ticket prices")
+        cost_columns = st.columns(3)
+        trip_costs = []
+        for column, category in zip(cost_columns, ("transport", "meals", "lodging")):
+            with column:
+                include_cost = st.checkbox(f"Include {category}", key=f"trip_cost_{category}_enabled")
+                amount = st.number_input(f"{category.title()} (EGP)", min_value=0.0, value=0.0, step=100.0, key=f"trip_cost_{category}_amount")
+                source_url = st.text_input(f"{category.title()} source URL (optional)", key=f"trip_cost_{category}_url")
+                if include_cost:
+                    trip_costs.append(TripCostInput(category=category, amount_egp=amount, source_url=source_url or None))
+        budget_limit = st.number_input("Optional total budget limit (EGP)", min_value=0.0, value=0.0, step=500.0)
         build = st.form_submit_button("Generate day-by-day plan", type="primary", width="stretch")
     other_city_places = [place for place in selected if place["city"].casefold() != destination.casefold()]
     if other_city_places:
@@ -666,15 +689,24 @@ def trip_page() -> None:
         )
     if build:
         city_ids = [place["id"] for place in selected if place["city"].casefold() == destination.casefold()]
-        request = ItineraryGenerateRequest(
-            session_id=session_id, destination_city=destination, trip_days=day_count,
-            start_date=start_date, start_time=start_time, pace=pace,
-            visitor_group=visitor_group, travelers=int(travelers), attraction_ids=city_ids,
-            budget_limit_egp=budget_limit or None,
-            language=st.session_state.get("language", "en"),
-        )
-        with Session(engine) as session:
-            active_itinerary = itinerary_service.generate(session, request)
+        party_size = int(adults + under6 + children + students + seniors)
+        if not 1 <= party_size <= 20:
+            st.error("Enter at least one traveler and no more than 20 travelers in total.")
+        else:
+            request = ItineraryGenerateRequest(
+                session_id=session_id, destination_city=destination, trip_days=day_count,
+                start_date=start_date, start_time=start_time, pace=pace,
+                visitor_group=visitor_group,
+                traveler_counts=TravelerCounts(
+                    adults=int(adults), children_under_6=int(under6), children_6_12=int(children),
+                    students=int(students), seniors=int(seniors),
+                ),
+                attraction_ids=city_ids, trip_costs=trip_costs,
+                budget_limit_egp=budget_limit or None,
+                language=st.session_state.get("language", "en"),
+            )
+            with Session(engine) as session:
+                active_itinerary = itinerary_service.generate(session, request)
     if active_itinerary and active_itinerary.includes_multiple_cities:
         st.warning(
             "Your saved plan was created in multi-city mode. Choose one destination city and generate a new plan; "
@@ -684,10 +716,19 @@ def trip_page() -> None:
     if active_itinerary:
         st.markdown("### Your scheduled plan")
         if active_itinerary.estimated_budget_egp is None:
-            st.info("No numeric ticket prices were available for this plan.")
+            st.info("No numeric costs have been added to this plan yet.")
         else:
             budget_label = "complete" if active_itinerary.budget_estimate_complete else "partial; some prices are missing"
-            st.metric("Estimated entry fees", f"EGP {active_itinerary.estimated_budget_egp:,.0f}", help=f"{budget_label}. Transport, meals, and lodging are excluded.")
+            st.metric("Known estimated trip costs", f"EGP {active_itinerary.estimated_budget_egp:,.0f}", help=f"{budget_label}. Ticket prices are catalog data; optional costs are traveler estimates.")
+        breakdown = active_itinerary.budget_breakdown
+        cost_cols = st.columns(4)
+        for column, label, amount in zip(
+            cost_cols, ("Tickets", "Transport", "Meals", "Lodging"),
+            (breakdown.attraction_tickets_egp, breakdown.transport_egp, breakdown.meals_egp, breakdown.lodging_egp),
+        ):
+            column.metric(label, f"EGP {amount:,.0f}" if amount is not None else "Not entered")
+        if breakdown.missing_categories:
+            st.caption("Budget still missing: " + ", ".join(breakdown.missing_categories))
         st.caption(active_itinerary.route_method)
         unused_days = sum(not day.stops for day in active_itinerary.days)
         if unused_days:
@@ -710,22 +751,49 @@ def trip_page() -> None:
                     st.warning(day.unscheduled_notes)
         for note in active_itinerary.overflow_suggestions:
             st.warning(note)
+        all_scheduled_stops = [stop for day in active_itinerary.days for stop in day.stops]
+        current_ids = [stop.attraction_id for stop in all_scheduled_stops]
+        completed_ids = set(active_itinerary.completed_attraction_ids)
+        with st.form("itinerary_progress_form"):
+            marked_complete = st.multiselect(
+                "Places already visited", current_ids,
+                default=[value for value in active_itinerary.completed_attraction_ids if value in current_ids],
+                format_func=lambda value: places_by_id.get(value, {}).get("name_en", value),
+            )
+            progress_submit = st.form_submit_button("Save trip progress", icon=":material/check_circle:")
+        if progress_submit:
+            with Session(engine) as session:
+                itinerary_service.update_progress(
+                    session, session_id, ItineraryProgressUpdate(completed_attraction_ids=marked_complete),
+                )
+            st.success("Trip progress saved.")
+            st.rerun()
+        if active_itinerary.completed_stops:
+            st.markdown("#### Completed visits")
+            for stop in active_itinerary.completed_stops:
+                st.caption(f"✓ {stop.name_en} · completed{f' {stop.completed_at:%Y-%m-%d %H:%M}' if stop.completed_at else ''}")
         with st.form("replan_itinerary_form"):
-            current_ids = [stop.attraction_id for day in active_itinerary.days for stop in day.stops]
+            current_ids = [stop.attraction_id for stop in all_scheduled_stops if stop.attraction_id not in completed_ids]
             removed = st.multiselect("Remove places before replanning", current_ids)
             other_saved = [
                 place["id"] for place in selected
-                if place["id"] not in current_ids
+                if place["id"] not in current_ids and place["id"] not in completed_ids
                 and place["city"].casefold() == active_itinerary.destination_city.casefold()
             ]
             added = st.multiselect("Add saved places", other_saved)
             reason = st.text_input("What changed? (optional)", placeholder="For example, one site is closed today")
+            date_min = active_itinerary.start_date
+            date_max = date_min + timedelta(days=active_itinerary.trip_days - 1)
+            replan_date = st.date_input("Continue plan from", value=min(max(date.today(), date_min), date_max), min_value=date_min, max_value=date_max)
+            replan_time = st.time_input("New start time", value=time(9, 0), format="24h")
             replan_submit = st.form_submit_button("Replan itinerary", icon=":material/refresh:")
         if replan_submit:
             changes = ItineraryReplanRequest(
                 exclude_attraction_ids=removed,
                 include_attraction_ids=added,
                 reason=reason or None,
+                replan_from_date=replan_date,
+                replan_from_time=replan_time,
             )
             with Session(engine) as session:
                 active_itinerary = itinerary_service.replan(session, session_id, changes)
@@ -738,35 +806,87 @@ def trip_page() -> None:
 
 
 def admin_page() -> None:
-    hero("Welcome, Admin", "A quick overview of RehlaGuide activity, coverage, and data quality.", "admin", "OPERATIONS OVERVIEW")
+    hero("Operations dashboard", "Monitor traveler activity, itinerary performance, and the sources used for answers.", "admin", "OPERATIONS OVERVIEW")
+    window_labels = {"Last 24 hours": 1, "Last 7 days": 7, "Last 30 days": 30, "All time": None}
+    filter_left, filter_right = st.columns(2)
+    with filter_left:
+        selected_window = st.selectbox("Reporting window", list(window_labels), index=2)
+    with filter_right:
+        selected_type = st.selectbox("Activity type", [
+            "All activity", "Chat questions", "Place lookups", "Itinerary plans", "Replans",
+        ])
+    type_values = {
+        "All activity": None, "Chat questions": "chat_qa", "Place lookups": "attraction_lookup",
+        "Itinerary plans": "itinerary_plan", "Replans": "itinerary_replan",
+    }
+    since_days = window_labels[selected_window]
+    event_type = type_values[selected_type]
     try:
         with Session(engine) as session:
-            summary = analytics_service.summarize(session, top_n=5)
-            events = session.exec(select(AnalyticsEvent).order_by(AnalyticsEvent.timestamp)).all()
+            summary = analytics_service.summarize(
+                session, top_n=8, since_days=since_days, event_type=event_type,
+            )
+            events = analytics_service.list_events(
+                session, since_days=since_days, event_type=event_type, limit=5000,
+            )
     except Exception as exc:
         st.error(f"Analytics are unavailable: {exc}")
         return
-    cols = st.columns(4)
-    stats = [("AI questions", summary.total_queries), ("Cache hit rate", f"{summary.cache_hit_rate_pct:.1f}%"), ("Average latency", f"{summary.average_latency_ms:.0f} ms"), ("Tracked attractions", len(load_attractions()))]
+    plan_count = sum(event.event_type == "itinerary_plan" for event in events)
+    replan_count = sum(event.event_type == "itinerary_replan" for event in events)
+    active_sessions = len({event.session_id for event in events})
+    cols = st.columns(5)
+    stats = [
+        ("Activity events", summary.total_queries),
+        ("Traveler sessions", active_sessions),
+        ("Plans generated", plan_count),
+        ("Plans replanned", replan_count),
+        ("Average response time", f"{summary.average_latency_ms:.0f} ms"),
+    ]
     for col_, (label, value) in zip(cols, stats):
         with col_:
             st.markdown(f'<div class="stat-card"><div class="stat-label">{label}</div><div class="stat-value">{value}</div></div>', unsafe_allow_html=True)
     if events:
-        data = pd.DataFrame([{"date": event.timestamp.date(), "event": event.event_type, "language": event.language, "tier": event.data_tier_used} for event in events])
-        chart_left, chart_right = st.columns(2)
+        data = pd.DataFrame([{
+            "timestamp": event.timestamp.replace(tzinfo=None), "event": event.event_type,
+            "city": event.city or "Not recorded", "language": event.language,
+            "data source": event.data_tier_used, "cache hit": event.cache_hit,
+            "latency_ms": event.latency_ms,
+        } for event in events])
+        chart_left, chart_mid, chart_right = st.columns(3)
         with chart_left:
-            daily = data.groupby("date").size().reset_index(name="queries")
-            fig = px.line(daily, x="date", y="queries", markers=True, title="Questions over time")
+            daily = data.groupby(data["timestamp"].dt.date).size().reset_index(name="events")
+            daily.columns = ["date", "events"]
+            fig = px.line(daily, x="date", y="events", markers=True, title="Activity over time")
             fig.update_layout(height=320, margin=dict(l=10, r=10, t=50, b=10), plot_bgcolor="white")
             st.plotly_chart(fig, width="stretch")
-        with chart_right:
-            fig = px.pie(data, names="tier", title="Verified versus supplementary responses", hole=.55)
+        with chart_mid:
+            by_type = data.groupby("event").size().reset_index(name="events").sort_values("events")
+            fig = px.bar(by_type, x="events", y="event", orientation="h", title="Activity by type")
             fig.update_layout(height=320, margin=dict(l=10, r=10, t=50, b=10))
             st.plotly_chart(fig, width="stretch")
+        with chart_right:
+            tiers = data.groupby("data source").size().reset_index(name="events")
+            fig = px.pie(tiers, names="data source", values="events", title="Answer data sources", hole=.55)
+            fig.update_layout(height=320, margin=dict(l=10, r=10, t=50, b=10))
+            st.plotly_chart(fig, width="stretch")
+        secondary_left, secondary_right = st.columns(2)
+        with secondary_left:
+            st.markdown("### Language use")
+            st.dataframe(pd.DataFrame([{"Language": key, "Events": value} for key, value in summary.language_distribution.items()]), width="stretch", hide_index=True)
+            st.markdown("### Top destinations")
+            st.dataframe(pd.DataFrame([item.model_dump() for item in summary.top_cities]), width="stretch", hide_index=True)
+        with secondary_right:
+            st.markdown("### Most referenced places")
+            st.dataframe(pd.DataFrame([item.model_dump() for item in summary.top_attractions]), width="stretch", hide_index=True)
+            cache_col, hit_col = st.columns(2)
+            cache_col.metric("Cache hit rate", f"{summary.cache_hit_rate_pct:.1f}%")
+            hit_col.metric("Tracked attractions", len(load_attractions()))
+        st.markdown("### Recent activity")
+        # Session IDs and user messages are intentionally omitted from this admin view.
+        st.dataframe(data.head(100), width="stretch", hide_index=True)
     else:
-        st.info("Analytics will appear after the first attraction lookup or chat request.")
-    st.markdown("### Top destinations")
-    st.dataframe(pd.DataFrame([item.model_dump() for item in summary.top_cities]), width="stretch", hide_index=True)
+        st.info("No events match the selected reporting window and activity type yet.")
 
 
 def about_page() -> None:

@@ -6,7 +6,7 @@ from sqlmodel import Session
 
 from app.db.database import get_session
 from app.schemas import (
-    ItineraryGenerateRequest, ItineraryReplanRequest, ItineraryResponse,
+    ItineraryGenerateRequest, ItineraryProgressUpdate, ItineraryReplanRequest, ItineraryResponse,
     SavedTripPlaceResponse,
 )
 from app.services import itinerary_service
@@ -52,5 +52,15 @@ def replan_itinerary(
 ) -> ItineraryResponse:
     try:
         return itinerary_service.replan(session, session_id, changes)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/{session_id}/progress", response_model=ItineraryResponse)
+def update_itinerary_progress(
+    session_id: str, update: ItineraryProgressUpdate, session: Session = Depends(get_session),
+) -> ItineraryResponse:
+    try:
+        return itinerary_service.update_progress(session, session_id, update)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

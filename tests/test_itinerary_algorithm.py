@@ -97,7 +97,9 @@ def test_generates_geographically_ordered_plan_with_budget(db):
     assert len(stop_ids) == len(set(stop_ids))
     assert plan["destination_city"] == "Giza"
     assert plan["estimated_budget_egp"] == pytest.approx(4540.0)
-    assert plan["budget_estimate_complete"] is True
+    assert plan["budget_estimate_complete"] is False
+    assert plan["budget_breakdown"]["total_complete"] is False
+    assert {"transport", "meals", "lodging"}.issubset(plan["budget_breakdown"]["missing_categories"])
     assert plan["route_method"]
     assert all(stop["map_url"] for day in plan["days"] for stop in day["stops"])
     day = next(day for day in plan["days"] if day["stops"])
@@ -108,6 +110,18 @@ def test_generates_geographically_ordered_plan_with_budget(db):
         print(f"  {stop['start_time']}-{stop['end_time']} {stop['name_en']} "
               f"(travel before stop: {stop['transit_from_prev_minutes']} min)")
     print(f"  Estimated ticket total: EGP {plan['estimated_budget_egp']:.0f}")
+
+
+def test_all_day_destination_sentinel_is_scheduled_with_pace_limit(db):
+    plan = _data(create_itinerary(_request(
+        _session(), destination_city="Red Sea", trip_days=1, pace="relaxed",
+        attraction_ids=["RED001"],
+    ), db))
+    stops = [stop for day in plan["days"] for stop in day["stops"]]
+
+    assert [stop["attraction_id"] for stop in stops] == ["RED001"]
+    assert stops[0]["visit_duration_minutes"] == 330
+    assert any("all-day destination" in note for note in plan["overflow_suggestions"])
 
 
 def test_empty_attraction_ids_use_saved_places(db):
