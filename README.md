@@ -27,15 +27,13 @@ RehlaGuide is a bilingual English/Arabic travel guide for Egypt. It combines a v
 ### Saved places and itinerary planning
 
 - Travelers can add/remove verified places from **My trip**. The list persists in SQLite per conversation session, including across page refreshes.
-- The planner generates and persists a day-by-day schedule for one city or groups saved places across multiple cities.
-- Multi-city trips start in a selected city and order the remaining schedulable city clusters by geographic proximity. Intercity transfers consume daily pace and split into multiple capped travel days when needed; overnight rest between segments is an explicit assumption.
-- Attractions whose individual visit duration exceeds the selected daily pace are reported with a suggestion to choose a faster pace; they do not block scheduling in later cities.
-- Intercity road, rail, and air durations are generalized coordinate estimates; traveler-selected mode accepts a traveler-entered duration. The API labels every leg with estimate/provider provenance, provider name, retrieval time, and a limitation note.
-- The route provider interface currently uses a deterministic no-network fallback. No live traffic, train timetable, flight schedule, route booking, or intercity fares are connected.
+- The Streamlit planner generates and persists a day-by-day schedule for one selected city at a time. Saved places in other cities stay in **My trip** and are listed so the traveler can generate a separate plan for each city.
+- The itinerary API retains an experimental `include_all_cities` option with coordinate-based road, rail, and air duration estimates or a traveler-entered duration. This API prototype is not exposed in the Streamlit planner and has no live routing provider, timetable, booking, or intercity fare connection.
+- Attractions whose individual visit duration exceeds the selected daily pace are reported with a suggestion to choose a faster pace.
 - Stops are ordered with a geographic nearest-neighbor heuristic and fitted into the opening windows for the selected dates.
 - Closed places are excluded. Missing machine-readable hours use a clearly labeled 09:00–17:00 assumption; places that do not fit are reported.
 - Relaxed, moderate, and packed paces use daily activity limits of 330, 450, and 570 minutes, including estimated travel buffers.
-- Within-city travel-time estimates are derived from coordinates with a road-distance factor and assumed urban speed. Stop links open Google Maps searches or driving directions; road/rail intercity links open Google Maps externally where available.
+- Within-city travel-time estimates are derived from coordinates with a road-distance factor and assumed urban speed. Stop links open Google Maps searches or driving directions.
 - Ticket estimates use the first available catalog ticket for the selected visitor group and assume every traveler pays the adult rate. Missing prices make the estimate partial.
 - The **Replan itinerary** controls can add/remove saved stops and rebuild the active plan against current closure and opening-hour records.
 - The assistant can report the saved active itinerary, but natural-language chat does not create or modify it; generation and replanning use the Streamlit controls or API.
@@ -45,7 +43,7 @@ RehlaGuide is a bilingual English/Arabic travel guide for Egypt. It combines a v
 - **Home**: quick routes to Explore or My trip, a separate assistant prompt, attraction categories, and featured places.
 - **Explore places**: searchable/filterable verified attraction cards, status, sourced photos, details, and add/remove controls, plus a Folium map.
 - **Destinations**: destination-focused attraction discovery.
-- **My trip**: saved places, itinerary generation, daily schedule, cost/travel estimates, map links, and replanning controls.
+- **My trip**: saved places, single-city selection, notice of other-city saved places, daily schedule, cost/travel estimates, map links, and same-city replanning controls.
 - **AI trip planner**: profile preferences and grounded chat.
 - **Restaurants & cafés**: a static preview; there is no restaurant dataset or restaurant API yet.
 - **Admin**: analytics summaries and charts. This is a prototype dashboard, not an authenticated admin system.
@@ -59,8 +57,8 @@ Chat, attraction lookups, and itinerary generation/replanning write analytics ev
 
 ## Important behavior and limits
 
-- Multi-city itineraries group places by catalog city and estimate intercity legs for road, rail, air, or traveler-entered duration. Long transfers may be split across travel days with an explicit overnight-rest assumption.
-- Intercity travel estimates are not live navigation, traffic, published timetables, fare quotes, or booked routes. Google Maps links open externally; RehlaGuide does not fetch live directions.
+- Streamlit plans one city at a time. The API's experimental multi-city mode may split long estimated transfers across days, but it is not available in the traveler UI and should not be treated as a confirmed travel itinerary.
+- Travel estimates are not live navigation, traffic, published timetables, fare quotes, or booked routes. Google Maps links open externally; RehlaGuide does not fetch live directions.
 - Budget estimates cover attraction admission only. Transport, meals, lodging, child/student/senior ticket mixes, and incidental costs are not calculated.
 - The budget uses the first available ticket row and treats each traveler as an adult in the selected local/foreign group.
 - Completed-stop preservation and live-location replanning are not implemented.
@@ -222,7 +220,7 @@ $env:PYTHONPATH = "."
 .\.venv\Scripts\python.exe -m pytest -v -s tests\test_itinerary_algorithm.py
 ```
 
-The suite covers saved places, schedule generation, budget estimates, city filtering, weekday closures, opening-time waits, profile/itinerary persistence, and replanning. Pytest prints the generated Giza schedule. Tests use temporary copies of the local SQLite and Qdrant artifacts; they do not modify the normal app database. The user reports that the earlier itinerary suite passed. Multi-city cases have since been added for road/rail/air estimates, traveler-entered durations, and itinerary persistence/replanning; those new cases still need to be run.
+The suite covers saved places, schedule generation, budget estimates, city filtering, weekday closures, opening-time waits, profile/itinerary persistence, and replanning. Pytest prints the generated Giza schedule. Tests use temporary copies of the local SQLite and Qdrant artifacts; they do not modify the normal app database. The user reported 22 passing tests and one failure in the multi-city regression case. Assertions and transfer-feasibility behavior were changed afterward; the updated suite has not yet been rerun.
 
 The repository also contains Phase 1 ingestion/API tests, Phase 2 RAG/chat tests, and Wikidata ingestion tests. Generate the local SQLite/Qdrant artifacts first, then run the full suite:
 
@@ -238,4 +236,4 @@ The itinerary suite is focused on deterministic service/API-handler behavior; it
 - [Detailed implementation status](docfile.md)
 - [Ordered project plan with dependencies and completion checks](project_plan.md)
 
-The next work is ordered: (1) run the new multi-city route checks and verify Streamlit refresh persistence, (2) review estimates and decide whether to connect live providers, (3) expand the budget to all ticket classes and trip costs with progress-aware replanning, (4) connect safe itinerary tools to chat, (5) complete Arabic RTL, (6) add a sourced restaurant catalog, (7) add accounts and authorization, (8) establish the evaluation/CI gate, and (9) package and deploy. Agreed product targets and each step's dependencies and completion checks are recorded in [project_plan.md](project_plan.md).
+The next work is ordered: (1) run the updated itinerary checks and verify the one-city Streamlit flow survives refresh, (2) expand the budget to all ticket classes and sourced trip costs with progress-aware replanning, (3) connect safe itinerary tools to chat, (4) complete Arabic RTL, (5) add a sourced restaurant catalog, (6) add accounts and authorization, (7) establish the evaluation/CI gate, and (8) package and deploy. Multi-city UI and live routing are deferred. Agreed product targets and project dependencies are recorded in [project_plan.md](project_plan.md).
