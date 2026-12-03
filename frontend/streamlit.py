@@ -5,6 +5,7 @@ import sys
 import base64
 import html
 import os
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
@@ -22,7 +23,8 @@ from streamlit_folium import st_folium
 
 from app.db.database import engine, init_db
 from app.models import Attraction, AnalyticsEvent
-from app.services import analytics_service, llm_service, rag_service
+from app.schemas import ChatRequest, TravelerProfileUpdate
+from app.services import analytics_service, conversation_service
 from app.services.attraction_service import load_details
 PHOTO_DIR = ROOT / "ui_ux_photos"
 PHOTO_MAP = {
@@ -457,17 +459,75 @@ def food_page() -> None:
 def ask_chat(message: str) -> Optional[Dict[str, Any]]:
     try:
         with Session(engine) as session:
-            language = st.session_state.get("language", "en")
-            result = rag_service.retrieve(message, language, session)
-            answer, provider = llm_service.generate_answer(result)
-            return {"answer": answer, "provider": provider, "tier": result.tier, "attractions": result.attractions}
+            response = conversation_service.send_message(
+                session,
+                ChatRequest(
+                    session_id=st.session_state.conversation_session_id,
+                    message=message,
+                    preferred_language=st.session_state.get("language", "en"),
+                ),
+            )
+            st.session_state.planner_messages.extend([
+                {"role": "user", "content": message},
+                {"role": "assistant", "content": response.assistant_message},
+            ])
+            return {
+                "answer": response.assistant_message,
+                "provider": response.llm_provider,
+                "tier": response.data_tier_used,
+                "attractions": response.referenced_attractions,
+            }
     except Exception as exc:
         st.error(f"The grounded assistant is unavailable: {exc}")
         return None
 
 
+def save_planner_profile() -> None:
+    profile = TravelerProfileUpdate(
+        preferred_language=st.session_state.get("language", "en"),
+        destination=st.session_state.planner_destination,
+        trip_days=st.session_state.planner_duration,
+        travelers=st.session_state.planner_travelers,
+        interests=st.session_state.planner_interests,
+        pace=st.session_state.planner_pace.lower(),
+        budget=st.session_state.planner_budget.lower(),
+    )
+    with Session(engine) as session:
+        conversation_service.update_profile(
+            session, st.session_state.conversation_session_id, profile,
+        )
+
+
 def planner_page() -> None:
     hero("AI Trip Planner", "Tell RehlaGuide what you are looking for and shape a personalized Egyptian journey.", "planner", "YOUR DREAM TRIP, PLANNED WITH AI")
+    session_id = st.session_state.conversation_session_id
+    if st.button("Start a new conversation", icon=":material/add_comment:", key="new_conversation"):
+        new_session_id = uuid.uuid4().hex
+        st.query_params["session_id"] = new_session_id
+        st.session_state.conversation_session_id = new_session_id
+        st.session_state.loaded_conversation_session = None
+        for key in (
+            "planner_destination", "planner_duration", "planner_travelers",
+            "planner_interests", "planner_pace", "planner_budget",
+        ):
+            st.session_state.pop(key, None)
+        st.rerun()
+    if st.session_state.get("loaded_conversation_session") != session_id:
+        with Session(engine) as session:
+            state = conversation_service.get_state(session, session_id)
+        st.session_state.planner_messages = [
+            {"role": message.role, "content": message.content}
+            for message in state.messages
+            if message.role in {"user", "assistant"}
+        ]
+        profile = state.profile
+        st.session_state.setdefault("planner_destination", profile.destination if profile and profile.destination else "Cairo")
+        st.session_state.setdefault("planner_duration", profile.trip_days if profile and profile.trip_days else 3)
+        st.session_state.setdefault("planner_travelers", profile.travelers if profile and profile.travelers else 2)
+        st.session_state.setdefault("planner_interests", profile.interests if profile and profile.interests else ["History"])
+        st.session_state.setdefault("planner_pace", profile.pace.title() if profile and profile.pace else "Moderate")
+        st.session_state.setdefault("planner_budget", profile.budget.title() if profile and profile.budget else "Medium")
+        st.session_state.loaded_conversation_session = session_id
     left, center, right = st.columns([1.05, 2.05, 1.15])
     with left:
         st.markdown("### Plan your trip")
@@ -478,34 +538,34 @@ def planner_page() -> None:
         pace = st.select_slider("Pace", options=["Relaxed", "Moderate", "Packed"], value="Moderate", key="planner_pace")
         budget = st.selectbox("Budget", ["Low", "Medium", "High"], key="planner_budget")
         st.warning("Itinerary generation is not implemented yet. These preferences can guide attraction questions, but they do not create a schedule or calculate a trip budget.")
+        if st.button("Save preferences", icon=":material/bookmark:", width="stretch", key="save_planner_profile"):
+            save_planner_profile()
+            st.toast("Trip preferences saved to this conversation.")
+            st.rerun()
         if st.button("Ask for places matching my preferences", icon=":material/search:", width="stretch"):
+            save_planner_profile()
             interest_text = ", ".join(interests) if interests else "popular attractions"
             query = f"Which {interest_text} places should I visit in {destination}? I have {duration} days and {travelers} travelers; my pace is {pace.lower()}."
-            st.session_state.planner_messages.append({"role": "user", "content": query})
-            response = ask_chat(query)
-            if response:
-                st.session_state.planner_messages.append({"role": "assistant", "content": response["answer"]})
+            ask_chat(query)
             st.rerun()
     with center:
         st.markdown("### RehlaGuide assistant")
-        if "planner_messages" not in st.session_state:
-            st.session_state.planner_messages = []
+        st.caption("Conversation and saved trip preferences persist for this session.")
         for msg in st.session_state.planner_messages:
             with st.chat_message(msg["role"]):
                 st.markdown(msg["content"])
         if st.session_state.planner_messages and st.button("Clear conversation", icon=":material/delete:", key="clear_planner_chat"):
-            st.session_state.planner_messages.clear()
+            with Session(engine) as session:
+                conversation_service.clear_messages(session, session_id)
+            st.session_state.planner_messages = []
             st.rerun()
         default = st.session_state.pop("pending_prompt", "")
-        prompt = st.chat_input("Ask about a place, price, or opening hour")
+        prompt = st.chat_input("Ask about a place, price, or opening hour", max_chars=2000)
         if default and not prompt:
             prompt = default
         if prompt:
-            st.session_state.planner_messages.append({"role": "user", "content": prompt})
             with st.spinner("Checking verified information..."):
-                response = ask_chat(prompt)
-            if response:
-                st.session_state.planner_messages.append({"role": "assistant", "content": response["answer"]})
+                ask_chat(prompt)
             st.rerun()
         if not st.session_state.planner_messages:
             st.markdown('<div class="info-card"><h3>Start with a question</h3><p>Try “What are the ticket prices for the Egyptian Museum in Tahrir?” or ask about opening hours for Karnak Temple.</p></div>', unsafe_allow_html=True)
@@ -599,6 +659,24 @@ def about_page() -> None:
 
 def main() -> None:
     inject_styles()
+    query_session_id = st.query_params.get("session_id")
+    session_id = query_session_id or st.session_state.get("conversation_session_id") or uuid.uuid4().hex
+    if not query_session_id:
+        st.query_params["session_id"] = session_id
+    if st.session_state.get("conversation_session_id") != session_id:
+        st.session_state.conversation_session_id = session_id
+        st.session_state.planner_messages = []
+        st.session_state.loaded_conversation_session = None
+        with Session(engine) as session:
+            conversation_state = conversation_service.get_state(session, session_id)
+        saved_language = conversation_state.profile.preferred_language if conversation_state.profile else None
+        if saved_language:
+            st.session_state.language_selector = "العربية" if saved_language == "ar" else "English"
+        for key in (
+            "planner_destination", "planner_duration", "planner_travelers",
+            "planner_interests", "planner_pace", "planner_budget",
+        ):
+            st.session_state.pop(key, None)
     st.session_state.setdefault("page", "Home")
     st.session_state.setdefault("trip_ids", set())
     st.session_state.setdefault("planner_messages", [])

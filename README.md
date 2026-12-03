@@ -12,6 +12,9 @@ The verified tier uses structured SQLite records for operational facts and a bil
 - Attraction closure and reopening updates
 - Bilingual English and Arabic query detection
 - Verified factual chat through `POST /api/v1/chat`
+- Policy-routed, bounded agent tools for traveler-profile lookup and grounded knowledge retrieval
+- Persistent conversation history and traveler preferences stored in SQLite
+- Follow-up resolution using recent verified or supplementary place references
 - Deterministic grounded answer fallback when no LLM key is configured
 - Optional Gemini and Groq answer generation with language and grounding guardrails
 - Semantic retrieval with `intfloat/multilingual-e5-small`
@@ -25,7 +28,7 @@ The verified tier uses structured SQLite records for operational facts and a bil
 - Planner chat connected to the branch's grounded RAG services
 - Phase 1, Phase 2, and Wikidata ingestion tests
 
-The itinerary engine, itinerary API, persistent traveler profiles, admin dashboard backend expansion, and Docker deployment are still planned work.
+The itinerary engine and API, authenticated accounts, expanded admin backend, and Docker deployment are still planned work.
 
 ## Architecture
 
@@ -67,7 +70,9 @@ Operational facts remain in SQLite. The verified Qdrant collection contains hist
 │   ├── schemas.py               Pydantic request and response contracts
 │   └── services/
 │       ├── analytics_service.py Event logging and aggregation
+│       ├── agent_service.py     Policy router and bounded tool executor
 │       ├── attraction_service.py SQLite attraction reads
+│       ├── conversation_service.py Session, profile, and message persistence
 │       ├── llm_service.py       Provider calls and grounded fallbacks
 │       ├── query_parsing.py     Language, aliases, and filter parsing
 │       ├── rag_service.py       Two-tier retrieval and cache
@@ -107,6 +112,9 @@ The Tier 2 source snapshot contains approximately 2,400 Wikidata attraction reco
 | `GET` | `/api/v1/attractions/{attraction_id}` | Return verified details, hours, and prices |
 | `PATCH` | `/api/v1/attractions/{attraction_id}/status` | Update open or closed status |
 | `POST` | `/api/v1/chat` | Answer a grounded factual question in English or Arabic |
+| `GET` | `/api/v1/chat/{session_id}` | Read a session's profile and conversation messages |
+| `PATCH` | `/api/v1/chat/{session_id}/profile` | Save or update trip preferences |
+| `DELETE` | `/api/v1/chat/{session_id}/messages` | Clear messages while keeping saved preferences |
 | `GET` | `/api/v1/analytics/summary` | Return event, language, tier, cache, latency, city, and attraction summaries |
 
 Example requests.
@@ -230,7 +238,9 @@ The default startup warmup loads the embedding model and opens Qdrant. The first
 .\.venv\Scripts\python.exe -m streamlit run frontend\streamlit.py
 ```
 
-Attraction cards read photo URLs and attribution from SQLite. If an attraction has no imported photo record, its card displays a visual fallback.
+Attraction cards read photo URLs and attribution from SQLite. If an attraction has no imported photo record, its card displays a visual fallback. The planner stores its anonymous session ID in the URL so a refresh restores the same conversation and preferences. Anyone with that URL can access that session; this is a prototype session mechanism, not user authentication. Do not store sensitive personal data in it.
+
+With an LLM provider configured, the agent requests a constrained JSON tool plan; Pydantic validates it against a closed schema before the local tool loop runs. Without a provider, a deterministic policy router supplies the plan. Only profile lookup and grounded catalog retrieval are registered; arbitrary code execution and itinerary creation are unavailable.
 
 ## Testing
 
@@ -247,9 +257,7 @@ $env:PYTHONPATH = "."
 
 - Deterministic itinerary generation and replanning
 - Itinerary API routes
-- Session-level traveler profile persistence
-- Deterministic itinerary engine and itinerary API routes
-- Persistent traveler profiles and multi-turn itinerary state
+- Natural-language profile extraction and active itinerary state
 - Admin dashboard backend expansion and authentication
 - Dockerfile and working `docker-compose up` deployment
 - CI/CD and performance benchmarks

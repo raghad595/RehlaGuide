@@ -4,9 +4,9 @@ This status reflects the current `phase2-rag-chat` branch and its source tree, g
 
 ## Overall status
 
-The branch includes a working Phase 1 data and attraction API foundation plus a Phase 2 two-tier retrieval and grounded factual chat implementation. It also includes a Tier 2 Wikidata ingestion pipeline, a Streamlit traveler interface, and an imported Wikimedia Commons photo catalog for verified attractions.
+The branch includes a working Phase 1 data and attraction API foundation plus a Phase 2 two-tier retrieval and grounded factual chat implementation. It also includes a Tier 2 Wikidata ingestion pipeline, persistent agent conversations and traveler preferences, a Streamlit traveler interface, and an imported Wikimedia Commons photo catalog for verified attractions.
 
-The complete capstone product is still unfinished because itinerary planning, replanning, persistent traveler profiles, authenticated admin workflows, and container deployment are not implemented.
+The complete capstone product is still unfinished because itinerary planning and replanning, authenticated accounts and admin workflows, and container deployment are not implemented.
 
 ## Implemented
 
@@ -48,6 +48,17 @@ The complete capstone product is still unfinished because itinerary planning, re
 - Unknown questions return a clear no-matching-data response.
 - Cached answers are invalidated when a referenced verified attraction changes status.
 
+### Agent and conversation
+
+- `app/services/agent_service.py` owns intent routing and a bounded, allowlisted tool dispatcher. When an LLM is configured, it proposes a constrained JSON plan that is validated against a closed Pydantic schema; otherwise a deterministic policy supplies the plan. Only `load_traveler_profile` and `search_travel_knowledge` can execute.
+- `app/services/conversation_service.py` is the shared application service used by FastAPI and Streamlit.
+- `conversation_sessions`, `conversation_messages`, and `traveler_profiles` persist anonymous sessions, ordered user/assistant/tool turns, and structured preferences in SQLite.
+- Recent user/assistant messages are included as conversational context. Follow-up questions can resolve names from the prior answer, including supplementary Wikidata sites.
+- Saved destination and interests can shape broad catalog searches. Preferences are passed to the LLM as user-provided personalization context, never as verified attraction facts.
+- English/Arabic routing, language selection, deterministic fallback, Arabic/English output checks, and the existing Tier 2 operational-data guardrails remain active.
+- The Streamlit session ID is stored in the URL to survive refreshes. The session routes have no authentication; anyone with the ID can read or update that conversation. This is appropriate only for the current prototype.
+- No itinerary tool is registered because deterministic scheduling and replanning are not implemented.
+
 ### Tier 2 Wikidata pipeline
 
 - A Wikidata snapshot is stored in `data/raw_wikidata`.
@@ -86,10 +97,10 @@ The complete capstone product is still unfinished because itinerary planning, re
 
 ### Conversation state
 
-- `session_id` is accepted and included in responses and analytics.
-- A persistent traveler profile is not implemented.
-- Conversation history and multi-turn preference memory are not implemented.
-- Chat routing does not yet create or modify itineraries.
+- `session_id` identifies an anonymous SQLite conversation session and is included in responses and analytics.
+- Traveler preferences and up to 200 user/assistant/tool messages per session are persisted in SQLite; the agent uses the most recent 12 user/assistant messages as context.
+- Session profile/history endpoints support reading a conversation, updating preferences, and clearing messages while keeping the profile.
+- Chat routing does not yet create or modify itineraries; profile preferences can guide broad attraction discovery.
 
 ### User interfaces
 
@@ -100,7 +111,7 @@ The complete capstone product is still unfinished because itinerary planning, re
 - Main navigation uses a full-width wrapping selector so labels remain readable on smaller screens.
 - The planner view connects its chat panel to the branch's grounded RAG services and displays current traveler preferences.
 - The Admin view displays analytics summary cards, query trends, response tiers, and top destinations from SQLite events.
-- Persistent itinerary cards, live itinerary generation, persistent traveler profiles, Arabic RTL layout, and authenticated admin workflows are not implemented.
+- Persistent itinerary cards, live itinerary generation, Arabic RTL layout, and authenticated admin workflows are not implemented.
 
 ### Deployment and operations
 
@@ -131,6 +142,7 @@ The existing test-suite result (`87 passed, 11 skipped in 42.84s`) predates the 
 | Optional LLM providers and guardrails | Implemented |
 | Tier 2 Wikidata ingestion and history-only fallback | Implemented |
 | Analytics API | Implemented |
+| Agent routing, bounded tools, and persistent conversation/profile memory | Implemented for the current local catalog tools |
 | Itinerary generation and replanning | Not implemented |
 | Streamlit traveler frontend | Implemented as a UI and factual-chat surface |
 | Admin dashboard UI | Implemented; expanded backend and authentication remain planned |

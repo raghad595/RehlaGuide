@@ -1,5 +1,5 @@
 from datetime import date, datetime, timezone
-from typing import Optional, List
+from typing import Optional, List, Dict
 from sqlmodel import SQLModel, Field, Relationship, Column, JSON
 
 class Attraction(SQLModel, table=True):
@@ -92,6 +92,49 @@ def _utcnow() -> datetime:
     # Timezone-aware UTC. (datetime.utcnow() is deprecated, and this SQLModel version
     # rejects naive datetimes on insert.)
     return datetime.now(timezone.utc)
+
+
+class ConversationSession(SQLModel, table=True):
+    """Persistent anonymous conversation container; session IDs are not authentication."""
+    __tablename__ = "conversation_sessions"
+
+    session_id: str = Field(primary_key=True, max_length=128)
+    preferred_language: Optional[str] = None
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
+    updated_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class TravelerProfile(SQLModel, table=True):
+    """Small set of trip preferences owned by a conversation session."""
+    __tablename__ = "traveler_profiles"
+
+    session_id: str = Field(foreign_key="conversation_sessions.session_id", primary_key=True)
+    preferred_language: Optional[str] = None
+    destination: Optional[str] = None
+    trip_days: Optional[int] = None
+    travelers: Optional[int] = None
+    interests: List[str] = Field(default=[], sa_column=Column(JSON))
+    pace: Optional[str] = None
+    budget: Optional[str] = None
+    updated_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class ConversationMessage(SQLModel, table=True):
+    """Ordered user, assistant, or tool messages for a persistent session."""
+    __tablename__ = "conversation_messages"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    session_id: str = Field(foreign_key="conversation_sessions.session_id", index=True)
+    role: str = Field(index=True)  # user | assistant | tool
+    content: str
+    language: Optional[str] = None
+    intent: Optional[str] = None
+    data_tier: Optional[str] = None
+    tool_name: Optional[str] = None
+    referenced_attractions_json: List[str] = Field(default=[], sa_column=Column(JSON))
+    referenced_places_json: List[Dict[str, str]] = Field(default=[], sa_column=Column(JSON))
+    tool_calls_json: List[str] = Field(default=[], sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
 
 
 class AnalyticsEvent(SQLModel, table=True):

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Dict, List, Optional, Literal
 from pydantic import BaseModel, Field
 
@@ -114,6 +114,46 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     preferred_language: Optional[Literal["en", "ar"]] = None
 
+
+class TravelerProfileUpdate(BaseModel):
+    preferred_language: Optional[Literal["en", "ar"]] = None
+    destination: Optional[str] = Field(default=None, max_length=80)
+    trip_days: Optional[int] = Field(default=None, ge=1, le=14)
+    travelers: Optional[int] = Field(default=None, ge=1, le=20)
+    interests: Optional[List[str]] = Field(default=None, max_length=12)
+    pace: Optional[Literal["relaxed", "moderate", "packed"]] = None
+    budget: Optional[Literal["low", "medium", "high"]] = None
+
+
+class TravelerProfileResponse(BaseModel):
+    preferred_language: Optional[Literal["en", "ar"]] = None
+    destination: Optional[str] = None
+    trip_days: Optional[int] = None
+    travelers: Optional[int] = None
+    interests: List[str] = Field(default_factory=list)
+    pace: Optional[str] = None
+    budget: Optional[str] = None
+
+
+class ConversationMessageResponse(BaseModel):
+    id: int
+    role: Literal["user", "assistant", "tool"]
+    content: str
+    language: Optional[Literal["en", "ar"]] = None
+    intent: Optional[str] = None
+    data_tier: Optional[DataTier] = None
+    tool_name: Optional[str] = None
+    referenced_attractions: List[str] = Field(default_factory=list)
+    referenced_places: List[Dict[str, str]] = Field(default_factory=list)
+    tool_calls: List[str] = Field(default_factory=list)
+    created_at: datetime
+
+
+class ConversationStateResponse(BaseModel):
+    session_id: str
+    profile: Optional[TravelerProfileResponse] = None
+    messages: List[ConversationMessageResponse] = Field(default_factory=list)
+
 class UnverifiedSource(BaseModel):
     """A Tier 2 (Wikidata) site used in an answer. Deliberately has NO hours/price fields."""
     wikidata_qid: Optional[str] = None
@@ -138,6 +178,7 @@ class ChatResponse(BaseModel):
     llm_provider: str = "deterministic"
     cache_hit: bool = False
     latency_ms: int
+    tool_calls: List[str] = Field(default_factory=list)
 
 
 # --- 4. ANALYTICS CONTRACTS (/api/v1/analytics) ---

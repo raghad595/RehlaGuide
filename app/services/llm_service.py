@@ -13,6 +13,7 @@ Guardrails applied to every LLM answer (falls back to the deterministic answer o
 from __future__ import annotations
 
 import logging
+import json
 import re
 from typing import List, Optional, Tuple
 
@@ -38,6 +39,10 @@ GROUNDING
 - Use ONLY the information inside the context blocks. Never use outside knowledge for facts,
   numbers, opening hours, prices, dates or closures. If the context does not answer part of
   the question, say so plainly.
+- Conversation history may resolve pronouns or preserve context, but it is not a source of
+  facts. Re-check every factual claim against the current context blocks.
+- Traveler preferences are user-provided preferences, not verified facts about attractions.
+  Use them only to tailor which grounded places to mention.
 - Be concise: short paragraphs or bullet points, no more than ~200 words unless listing several sites.
 
 WHEN <data_tier_used> IS "verified"
@@ -77,6 +82,7 @@ _NOTICE_MARKERS = {
     "en": re.compile(r"not available|unavailable|no verified|not verified", re.IGNORECASE),
     "ar": re.compile(r"غير متوفر|غير متاح|لا تتوفر|لا يتوفر"),
 }
+_LATIN_RE = re.compile(r"[A-Za-z]")
 
 
 # --------------------------------------------------------------------------- public API
@@ -95,12 +101,20 @@ def resolve_provider() -> str:
     return "deterministic"
 
 
-def build_user_prompt(result: RetrievalResult) -> str:
+def build_user_prompt(
+    result: RetrievalResult,
+    conversation_history: Optional[List[dict]] = None,
+    traveler_profile: Optional[dict] = None,
+) -> str:
+    history_json = json.dumps(conversation_history or [], ensure_ascii=False)
+    profile_json = json.dumps(traveler_profile or {}, ensure_ascii=False)
     return (
         f"<user_language>{result.language}</user_language>\n"
         f"<data_tier_used>{result.tier}</data_tier_used>\n\n"
+        f"<conversation_history_json>{history_json}</conversation_history_json>\n"
+        f"<traveler_preferences_json>{profile_json}</traveler_preferences_json>\n\n"
         f"{result.context_blocks()}\n\n"
-        f"<question>\n{result.query}\n</question>"
+        f"<question_json>{json.dumps(result.query, ensure_ascii=False)}</question_json>"
     )
 
 
@@ -116,12 +130,16 @@ def provider_chain() -> List[str]:
     return chain
 
 
-def generate_answer(result: RetrievalResult) -> Tuple[str, str]:
+def generate_answer(
+    result: RetrievalResult,
+    conversation_history: Optional[List[dict]] = None,
+    traveler_profile: Optional[dict] = None,
+) -> Tuple[str, str]:
     """Returns (answer_text, provider_used)."""
     fallback = deterministic_answer(result)
     if result.tier == "none":
         return fallback, "deterministic"
-    prompt = build_user_prompt(result)
+    prompt = build_user_prompt(result, conversation_history, traveler_profile)
     for provider in provider_chain():
         try:
             text = _call_provider(provider, SYSTEM_PROMPT, prompt).strip()
@@ -135,11 +153,23 @@ def generate_answer(result: RetrievalResult) -> Tuple[str, str]:
     return fallback, "deterministic"
 
 
+def request_json_plan(system_prompt: str, user_prompt: str) -> Optional[str]:
+    """Ask the configured provider for a JSON tool plan; return None for fallback routing."""
+    for provider in provider_chain():
+        try:
+            return _call_provider_json(provider, system_prompt, user_prompt).strip()
+        except Exception as exc:
+            log.warning("LLM tool planner %s failed (%s: %s)", provider, type(exc).__name__, exc)
+    return None
+
+
 def apply_guardrails(text: str, result: RetrievalResult) -> Optional[str]:
     """Validated/patched answer, or None if it must be replaced by the deterministic one."""
     if not text:
         return None
     if result.language == "ar" and not ARABIC_RE.search(text):
+        return None
+    if result.language == "en" and not _LATIN_RE.search(text):
         return None
     if result.tier == "unverified_fallback":
         if OPERATIONAL_NUMBERS_RE.search(text):
@@ -179,6 +209,42 @@ def _call_provider(provider: str, system: str, user: str) -> str:
             )
             r.raise_for_status()
             return r.json()["choices"][0]["message"]["content"]
+    raise ValueError(f"unknown provider {provider!r}")
+
+
+def _call_provider_json(provider: str, system: str, user: str) -> str:
+    """Provider adapter for constrained JSON routing, before executing local tools."""
+    s = get_settings()
+    with httpx.Client(timeout=s.llm_timeout_seconds) as client:
+        if provider == "gemini":
+            response = client.post(
+                GEMINI_URL.format(model=s.gemini_model),
+                headers={"x-goog-api-key": s.gemini_api_key or ""},
+                json={
+                    "systemInstruction": {"parts": [{"text": system}]},
+                    "contents": [{"role": "user", "parts": [{"text": user}]}],
+                    "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
+                },
+            )
+            response.raise_for_status()
+            parts = response.json()["candidates"][0]["content"]["parts"]
+            return "".join(part.get("text", "") for part in parts)
+        if provider == "groq":
+            response = client.post(
+                GROQ_URL,
+                headers={"Authorization": f"Bearer {s.groq_api_key}"},
+                json={
+                    "model": s.groq_model,
+                    "temperature": 0,
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                },
+            )
+            response.raise_for_status()
+            return response.json()["choices"][0]["message"]["content"]
     raise ValueError(f"unknown provider {provider!r}")
 
 

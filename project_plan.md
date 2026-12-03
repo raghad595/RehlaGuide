@@ -49,15 +49,18 @@ Implement a scheduling service that uses the verified attraction records.
 
 ### Phase 4: Conversation state and replanning
 
-Extend the current factual chat endpoint into a stateful travel assistant.
+The first stateful-conversation milestone is implemented: SQLite stores anonymous sessions,
+conversation turns, and structured traveler preferences; the bilingual router resolves
+follow-ups and uses an allowlisted tool dispatcher for profile lookup and grounded retrieval.
 
-1. Persist session-level traveler profiles and active itineraries.
-2. Route messages into factual questions, itinerary planning, modifications, and clarification.
-3. Support swapping, removing, and adding attractions.
-4. Preserve completed days when a user reports a delay.
-5. Remove closed attractions and recalculate the affected future schedule.
-6. Keep the response language consistent across turns.
-7. Add tests for the first-time tourist, Arabic family, single-fact question, and mid-trip disruption scenarios.
+Remaining itinerary work:
+
+1. Persist active itineraries and route messages into itinerary planning and modifications.
+2. Support swapping, removing, and adding attractions to an active itinerary.
+3. Preserve completed days when a user reports a delay.
+4. Remove closed attractions and recalculate the affected future schedule.
+5. Keep the response language consistent across turns and replans.
+6. Add tests for first-time travelers, Arabic families, single-fact questions, and mid-trip disruptions.
 
 ### Phase 5: Traveler interface
 
