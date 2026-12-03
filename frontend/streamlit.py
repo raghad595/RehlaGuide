@@ -1,10 +1,17 @@
+
 from __future__ import annotations
 
+import sys
 import base64
 import html
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
+
+# Add project root to Python import path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 import folium
 import pandas as pd
@@ -16,19 +23,69 @@ from streamlit_folium import st_folium
 from app.db.database import engine, init_db
 from app.models import Attraction, AnalyticsEvent
 from app.services import analytics_service, llm_service, rag_service
-
-
-ROOT = Path(__file__).resolve().parents[1]
+from app.services.attraction_service import load_details
 PHOTO_DIR = ROOT / "ui_ux_photos"
 PHOTO_MAP = {
-    "home": PHOTO_DIR / "IMG-20261030-WA0007.jpg",
-    "explore": PHOTO_DIR / "IMG-20261030-WA0004.jpg",
-    "destinations": PHOTO_DIR / "IMG-20261030-WA0005.jpg",
-    "food": PHOTO_DIR / "IMG-20261030-WA0006.jpg",
-    "planner": PHOTO_DIR / "IMG-20261030-WA0008.jpg",
-    "admin": PHOTO_DIR / "IMG-20261030-WA0009.jpg",
-    "about": PHOTO_DIR / "IMG-20261030-WA0010.jpg",
+    "home": PHOTO_DIR /          "IMG-20261030-WA0007.jpg",
+    "explore": PHOTO_DIR /       "IMG-20261030-WA0007.jpg",
+    "destinations": PHOTO_DIR /  "IMG-20261030-WA0007.jpg",
+    "food": PHOTO_DIR /          "IMG-20261030-WA0007.jpg",
+    "planner": PHOTO_DIR /       "IMG-20261030-WA0007.jpg",
+    "admin": PHOTO_DIR /         "IMG-20261030-WA0007.jpg",
+    "about": PHOTO_DIR /         "IMG-20261030-WA0007.jpg",
 }
+
+# Wikimedia Commons files are linked directly so each place has its own photo
+# and a nearby link to the file page, where the photographer and license are listed.
+PLACE_PHOTOS = {
+    "GIZ001": "Pyramids of the Giza Necropolis.jpg",
+    "GIZ002": "Great Sphinx of Giza May 2015.JPG",
+    "GIZ003": "Grand Egyptian Museum.jpg",
+    "CAI001": "1897 bis 1902 wurde das Ägyptische Museum in Kairo gebaut. 04.jpg",
+    "CAI002": "NMEC-SiraLake.jpg",
+    "GIZ004": "Saqqara, Ancient Egypt.jpg",
+    "GIZ005": "Rote Pyramide (Dahschur) 04.jpg",
+    "CAI003": "Mosque of Muhammad Ali nights.jpg",
+    "ALX001": "Bibliotheca Alexandrina (Alexandrie bibliothèque).jpg",
+    "ALX002": "Alexandria Egypt (235108463).jpeg",
+    "ALX003": "Κατακόμβες Κομ Ελ Σουκάφα.jpg",
+    "ALX004": "Egypt.Alexandria.PompeysPillar.01.jpg",
+    "ALX005": "Stanley Bridge in Alexandria at daylight.jpg",
+    "SSN001": "Saint Catherine's Monastery, Sinai, Egypt.jpg",
+    "SSN002": "Ras mohammed coral reef landscape.jpg",
+    "FYM001": "Whale fossils at Wadi el Hitan.jpg",
+    "FYM002": "Waterfalls of Wadi El Rayan, Fayoum, Egypt.jpg",
+    "MTR001": "Siwa Oasis, Western Desert, Egypt.jpg",
+    "RED001": "Egypt.El-Gouna.jpg",
+    "LXR001": "1st Pylon Karnak Temple.JPG",
+    "LXR002": "Pylons and obelisk Luxor temple.JPG",
+    "LXR003": "Templo funerario de Hatshepsut, Luxor, Egipto, 2022-04-03, DD 13.jpg",
+    "LXR004": "Luxor, Tal der Könige (1995, 860x605).jpg",
+    "LXR005": "ThebesMadinatHabuAerial.jpg",
+    "ASW001": "Philae temple at night.jpg",
+    "ASW002": "Großer Tempel (Abu Simbel) 31.jpg",
+    "ASW003": "Temple of Sobek and Haroeris.jpg",
+    "ASW004": "GD-EG-Musée Nubien001.JPG",
+    "ASW005": "Obelisco inacabado, Asuán, Egipto, 2022-04-01, DD 153.jpg",
+}
+
+FOOD_PHOTOS = {
+    "Zooba": "Zooba-koshari.jpg",
+    "Abou Tarek": "Lentil soup served in a bread bowl at Koshary Abou Tarek, Cairo.jpg",
+    "Café Riche": "CairoCafeRiche.jpg",
+    # A representative Cairo Nile-side dining view; it is not a confirmed photo of Sequoia.
+    "Sequoia": "Restaurants and cafes next to the Nile, Cairo.jpg",
+    "9 Pyramids Lounge": "Pyramids of the Giza Necropolis.jpg",
+}
+
+
+def commons_image_url(filename: str) -> str:
+    return f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(filename, safe='')}?width=1000"
+
+
+def commons_source_url(filename: str) -> str:
+    title = quote(filename.replace(" ", "_"), safe="()!,:.-_")
+    return f"https://commons.wikimedia.org/wiki/File:{title}"
 
 st.set_page_config(
     page_title="RehlaGuide | Explore Egypt, Smarter",
@@ -43,6 +100,11 @@ def image_data(path: Path) -> str:
         return ""
     encoded = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:image/jpeg;base64,{encoded}"
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def cached_image_data(path: str) -> str:
+    return image_data(Path(path))
 
 
 def inject_styles() -> None:
@@ -122,8 +184,24 @@ def inject_styles() -> None:
 
 
 
+NAV_PAGES = {
+    "Home": "Home",
+    "Explore places": "Explore",
+    "My trip": "Trip",
+    "AI trip planner": "Planner",
+    "Destinations": "Destinations",
+    "Restaurants & cafés": "Food",
+    "About": "About",
+    "Admin": "Admin",
+}
+
+
+def sync_page_from_navigation() -> None:
+    st.session_state.page = NAV_PAGES[st.session_state.nav_page]
+
+
 def topbar() -> None:
-    left, nav, right = st.columns([2.4, 4.4, 2.5], vertical_alignment="center")
+    left, right = st.columns([3, 1.5], vertical_alignment="center")
 
     with left:
         st.markdown(
@@ -133,39 +211,37 @@ def topbar() -> None:
             unsafe_allow_html=True
         )
 
-    with nav:
-        labels = ["Home", "Explore Places", "AI Trip Planner",
-                  "Destinations", "Restaurants & Cafés", "About"]
-
-        cols = st.columns(6)
-
-        for col_, label in zip(cols, labels):
-            with col_:
-                if st.button(label, key=f"nav_{label}", use_container_width=True):
-                    st.session_state.page = {
-                        "Home": "Home",
-                        "Explore Places": "Explore",
-                        "AI Trip Planner": "Planner",
-                        "Destinations": "Destinations",
-                        "Restaurants & Cafés": "Food",
-                        "About": "About",
-                    }[label]
-                    st.rerun()
-
     with right:
         language = st.selectbox(
-            "Language",
+            "Chat answer language",
             ["English", "العربية"],
             label_visibility="collapsed",
             key="language_selector"
         )
 
         st.session_state.language = "ar" if language == "العربية" else "en"
+        st.caption("The interface is currently English; this setting changes chat answers.")
+
+    selected_nav = next(
+        (label for label, page in NAV_PAGES.items() if page == st.session_state.page),
+        "Home",
+    )
+    # Keep the active page visible when a call-to-action changes routes.
+    st.session_state.nav_page = selected_nav
+    st.pills(
+        "Main navigation",
+        list(NAV_PAGES),
+        key="nav_page",
+        on_change=sync_page_from_navigation,
+        width="stretch",
+        wrap=True,
+        label_visibility="collapsed",
+    )
 
 
 
 def hero(title: str, subtitle: str, photo_key: str, eyebrow: str = "YOUR AI TRAVEL COMPANION FOR EGYPT") -> None:
-    image = image_data(PHOTO_MAP[photo_key])
+    image = cached_image_data(str(PHOTO_MAP[photo_key]))
     style = f"background-image:url('{image}');" if image else "background:linear-gradient(120deg,#0b356e,#2d79cf);"
     st.markdown(
         f'<section class="hero" style="{style}"><div><div class="eyebrow">{html.escape(eyebrow)}</div><h1>{html.escape(title)}</h1><p>{html.escape(subtitle)}</p></div></section>',
@@ -199,13 +275,14 @@ def load_attractions() -> List[Dict[str, Any]]:
         ]
 
 
-def place_card(place: Dict[str, Any], image_key: str = "explore") -> None:
+def place_card(place: Dict[str, Any]) -> None:
     status = "verified" if place.get("is_open", True) else "unverified"
-    status_label = "✓ Verified" if status == "verified" else "! Closed"
-    image = image_data(PHOTO_MAP[image_key])
+    status_label = "✓ Open" if status == "verified" else "! Closed"
     with st.container(border=True):
-        if image:
-            st.markdown(f'<div class="card-image" style="background-image:url(\'{image}\');"></div>', unsafe_allow_html=True)
+        photo = PLACE_PHOTOS.get(place["id"])
+        if photo:
+            st.image(commons_image_url(photo), width="stretch", alt=f"{place['name_en']} in {place['city']}")
+            st.caption(f"[Photo source and license · Wikimedia Commons]({commons_source_url(photo)})")
         else:
             st.markdown('<div class="feature-icon">✦</div>', unsafe_allow_html=True)
         st.markdown(f'<span class="pill {status}">{status_label}</span><h3>{html.escape(place["name_en"])}</h3>', unsafe_allow_html=True)
@@ -214,19 +291,72 @@ def place_card(place: Dict[str, Any], image_key: str = "explore") -> None:
             st.markdown(f'<div class="status-note">{html.escape(place["closure_reason"])}</div>', unsafe_allow_html=True)
         a, b = st.columns(2)
         with a:
-            st.button("View details", key=f"detail_{place['id']}", use_container_width=True)
+            if st.button("View details", key=f"detail_{place['id']}", width="stretch"):
+                show_attraction_details(place["id"])
         with b:
-            if st.button("＋ Add to trip", key=f"trip_{place['id']}", use_container_width=True, type="primary"):
-                st.session_state.trip_ids.add(place["id"])
-                st.toast(f"Added {place['name_en']} to your trip")
+            selected = place["id"] in st.session_state.trip_ids
+            label = "Remove from trip" if selected else "Add to trip"
+            if st.button(label, key=f"trip_{place['id']}", width="stretch", type="primary"):
+                if selected:
+                    st.session_state.trip_ids.discard(place["id"])
+                    st.toast(f"Removed {place['name_en']} from your trip")
+                else:
+                    st.session_state.trip_ids.add(place["id"])
+                    st.toast(f"Added {place['name_en']} to your trip")
+                st.rerun()
+
+
+@st.dialog("Attraction details", width="large")
+def show_attraction_details(attraction_id: str) -> None:
+    with Session(engine) as session:
+        records = load_details(session, [attraction_id])
+    if not records:
+        st.error("This attraction is not available in the local catalog.")
+        return
+    detail = records[0]
+    st.subheader(detail.name_en)
+    st.caption(f"{detail.name_ar} · {detail.city} · {detail.category}")
+    if not detail.is_open:
+        st.warning(f"Currently closed: {detail.closure_reason or 'reason not specified'}")
+    st.write(f"Suggested visit: {detail.visit_duration_minutes} minutes")
+    if detail.official_url:
+        st.link_button("Open official site", detail.official_url)
+    st.markdown("**Opening hours**")
+    if detail.opening_hours:
+        for hours in detail.opening_hours:
+            st.write(f"{hours.area_or_session}: {hours.opening_days_raw}, {hours.opening_hour_raw}–{hours.closing_hour_raw}")
+    else:
+        st.caption("No opening-hours record is available.")
+    st.markdown("**Ticket prices**")
+    if detail.ticket_prices:
+        for ticket in detail.ticket_prices:
+            st.write(f"{ticket.ticket_type}: locals {ticket.price_for_locals_raw}; visitors {ticket.price_for_foreigners_raw}")
+    else:
+        st.caption("No ticket-price record is available.")
+    if st.button("Add to trip", icon=":material/add:", key=f"dialog_add_{attraction_id}"):
+        st.session_state.trip_ids.add(attraction_id)
+        st.toast("Added to your trip")
+        st.rerun()
 
 
 def category_row() -> None:
-    categories = ["All places", "Historical sites", "Museums", "Restaurants", "Cafés", "Shopping", "Parks & Nature", "Beaches", "Religious sites", "Local experiences"]
-    cols = st.columns(5)
-    for col_, category in zip(cols * 2, categories):
-        with col_:
-            st.button(category, key=f"category_{category}", use_container_width=True)
+    category_map = {
+        "All places": "All",
+        "Archaeological sites": "Archaeological Site",
+        "Museums": "Museum",
+        "Historical forts": "Historical Fort",
+        "Nature": "National Park",
+        "Libraries": "Library",
+        "Landmarks": "Landmark",
+    }
+    categories = [name for name, value in category_map.items()
+                  if value == "All" or any(value.lower() in p["category"].lower() for p in load_attractions())]
+    picked = st.pills("Browse the verified catalog", categories, key="home_category")
+    if picked and picked != st.session_state.get("home_category_applied"):
+        st.session_state.home_category_applied = picked
+        st.session_state.pending_explore_category = category_map[picked]
+        st.session_state.page = "Explore"
+        st.rerun()
 
 
 def home_page() -> None:
@@ -248,7 +378,7 @@ def home_page() -> None:
     cols = st.columns(5)
     for col_, place in zip(cols, places):
         with col_:
-            place_card(place, "home")
+            place_card(place)
     section_title("How RehlaGuide works", "Plan your Egyptian adventure in a few simple steps.")
     steps = [("01", "Tell us your preferences", "Choose destinations, duration, interests, budget, and language."), ("02", "Discover and plan", "Get grounded place recommendations and a realistic itinerary."), ("03", "Explore your itinerary", "See your plan with places, timing, travel routes, and a map."), ("04", "Adjust anytime", "Modify your trip and replan when your day changes.")]
     cols = st.columns(4)
@@ -275,11 +405,18 @@ def explore_page(title: str = "Explore Egypt's wonders", photo_key: str = "explo
     places = load_attractions()
     with st.sidebar:
         st.markdown("### Filters")
-        city = st.selectbox("Region or city", ["All"] + sorted({p["city"] for p in places}))
-        category = st.selectbox("Category", ["All"] + sorted({p["category"] for p in places}))
-        maximum = st.slider("Maximum visit duration", 30, 480, 480, step=30)
-        verified_only = st.checkbox("Open places only", value=False)
-    filtered = [p for p in places if (city == "All" or city.lower() in p["city"].lower()) and (category == "All" or category.lower() in p["category"].lower()) and p["duration"] <= maximum and (not verified_only or p["is_open"])]
+        city = st.selectbox("Region or city", ["All"] + sorted({p["city"] for p in places}), key="explore_city")
+        categories = ["All"] + sorted({p["category"] for p in places})
+        pending_category = st.session_state.pop("pending_explore_category", None)
+        if pending_category in categories:
+            st.session_state.explore_category = pending_category
+        elif "explore_category" not in st.session_state:
+            st.session_state.explore_category = "All"
+        category = st.selectbox("Category", categories, key="explore_category")
+        maximum = st.slider("Maximum visit duration", 30, 1440, 1440, step=30, key="explore_max_duration")
+        open_only = st.checkbox("Open places only", value=False, key="explore_open_only")
+    search = st.text_input("Search places", type="search", placeholder="Name or city", key="explore_search")
+    filtered = [p for p in places if (city == "All" or city.lower() in p["city"].lower()) and (category == "All" or category.lower() in p["category"].lower()) and p["duration"] <= maximum and (not open_only or p["is_open"]) and (not search or search.casefold() in f"{p['name_en']} {p['name_ar']} {p['city']}".casefold())]
     left, main, right = st.columns([1.05, 2.65, 1.35])
     with left:
         st.markdown("### Filters")
@@ -290,7 +427,7 @@ def explore_page(title: str = "Explore Egypt's wonders", photo_key: str = "explo
             cols = st.columns(3)
             for col_, place in zip(cols, filtered[start:start + 3]):
                 with col_:
-                    place_card(place, photo_key)
+                    place_card(place)
     with right:
         st.markdown("### Map view")
         map_view(filtered, 360)
@@ -308,13 +445,20 @@ def food_page() -> None:
     cols = st.columns(5)
     for col_, (name, category, description) in zip(cols, cards):
         with col_:
-            st.markdown(f'<div class="place-card"><div class="feature-icon">🍽</div><span class="pill blue">Local experience</span><h3>{name}</h3><div class="place-meta">{category}</div><p>{description}</p></div>', unsafe_allow_html=True)
+            with st.container(border=True):
+                photo = FOOD_PHOTOS[name]
+                st.image(commons_image_url(photo), width="stretch", alt=f"{name} or its Cairo dining setting")
+                st.caption(f"[Photo source and license · Wikimedia Commons]({commons_source_url(photo)})")
+                st.markdown(f"**{name}**")
+                st.caption(category)
+                st.write(description)
 
 
 def ask_chat(message: str) -> Optional[Dict[str, Any]]:
     try:
         with Session(engine) as session:
-            result = rag_service.retrieve(message, rag_service.detect_language(message), session)
+            language = st.session_state.get("language", "en")
+            result = rag_service.retrieve(message, language, session)
             answer, provider = llm_service.generate_answer(result)
             return {"answer": answer, "provider": provider, "tier": result.tier, "attractions": result.attractions}
     except Exception as exc:
@@ -327,22 +471,33 @@ def planner_page() -> None:
     left, center, right = st.columns([1.05, 2.05, 1.15])
     with left:
         st.markdown("### Plan your trip")
-        destination = st.selectbox("Destination", ["Cairo", "Giza", "Luxor", "Alexandria", "Aswan", "Fayoum", "South Sinai", "Red Sea"])
-        duration = st.slider("Duration", 1, 14, 3)
-        travelers = st.number_input("Travelers", 1, 20, 2)
-        interests = st.multiselect("Interests", ["History", "Museums", "Local food", "Cafés", "Beaches", "Nature", "Shopping"], ["History"])
-        pace = st.select_slider("Pace", options=["Relaxed", "Moderate", "Packed"], value="Moderate")
-        budget = st.selectbox("Budget", ["Low", "Medium", "High"])
-        st.markdown('<div class="info-card"><b>Current planning support</b><p>The assistant can answer grounded attraction questions now. Itinerary generation is the next backend phase.</p></div>', unsafe_allow_html=True)
+        destination = st.selectbox("Destination", ["Cairo", "Giza", "Luxor", "Alexandria", "Aswan", "Fayoum", "South Sinai", "Red Sea"], key="planner_destination")
+        duration = st.slider("Duration", 1, 14, 3, key="planner_duration")
+        travelers = st.number_input("Travelers", 1, 20, 2, key="planner_travelers")
+        interests = st.multiselect("Interests", ["History", "Museums", "Local food", "Cafés", "Beaches", "Nature", "Shopping"], ["History"], key="planner_interests")
+        pace = st.select_slider("Pace", options=["Relaxed", "Moderate", "Packed"], value="Moderate", key="planner_pace")
+        budget = st.selectbox("Budget", ["Low", "Medium", "High"], key="planner_budget")
+        st.warning("Itinerary generation is not implemented yet. These preferences can guide attraction questions, but they do not create a schedule or calculate a trip budget.")
+        if st.button("Ask for places matching my preferences", icon=":material/search:", width="stretch"):
+            interest_text = ", ".join(interests) if interests else "popular attractions"
+            query = f"Which {interest_text} places should I visit in {destination}? I have {duration} days and {travelers} travelers; my pace is {pace.lower()}."
+            st.session_state.planner_messages.append({"role": "user", "content": query})
+            response = ask_chat(query)
+            if response:
+                st.session_state.planner_messages.append({"role": "assistant", "content": response["answer"]})
+            st.rerun()
     with center:
         st.markdown("### RehlaGuide assistant")
         if "planner_messages" not in st.session_state:
             st.session_state.planner_messages = []
         for msg in st.session_state.planner_messages:
-            bubble = "chat-user" if msg["role"] == "user" else "chat-assistant"
-            st.markdown(f'<div class="chat-bubble {bubble}">{html.escape(msg["content"]).replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+        if st.session_state.planner_messages and st.button("Clear conversation", icon=":material/delete:", key="clear_planner_chat"):
+            st.session_state.planner_messages.clear()
+            st.rerun()
         default = st.session_state.pop("pending_prompt", "")
-        prompt = st.chat_input("Ask about a place, price, opening hour, or your trip")
+        prompt = st.chat_input("Ask about a place, price, or opening hour")
         if default and not prompt:
             prompt = default
         if prompt:
@@ -359,6 +514,41 @@ def planner_page() -> None:
         st.markdown(f'<div class="stat-card"><div class="stat-label">Destination</div><div class="stat-value">{destination}</div><div class="place-meta">{duration} days · {travelers} travelers</div></div>', unsafe_allow_html=True)
         st.markdown('<div class="info-card"><h3>Preferences</h3><p>' + " · ".join(interests or ["Flexible interests"]) + f"<br>{pace} pace · {budget} budget</p></div>", unsafe_allow_html=True)
         st.markdown('<div class="trust-box"><b>Verified information</b><br><span>Opening hours and prices shown by the assistant come from the verified catalog.</span></div>', unsafe_allow_html=True)
+
+
+def trip_page() -> None:
+    hero("My trip", "Save places you want to explore. You can review their verified details here.", "planner", "YOUR SAVED PLACES")
+    places_by_id = {p["id"]: p for p in load_attractions()}
+    selected = [places_by_id[aid] for aid in sorted(st.session_state.trip_ids) if aid in places_by_id]
+    if not selected:
+        st.info("Your trip is empty. Add places from Explore or a destination page.")
+        if st.button("Explore places", icon=":material/explore:"):
+            st.session_state.page = "Explore"
+            st.rerun()
+        return
+    st.caption(f"{len(selected)} saved place{'s' if len(selected) != 1 else ''} · This is a saved list, not a scheduled itinerary.")
+    for place in selected:
+        with st.container(border=True):
+            left, middle, right = st.columns([3, 2, 1])
+            with left:
+                st.subheader(place["name_en"])
+                st.caption(f"{place['city']} · {place['category']} · about {place['duration']} minutes")
+            with middle:
+                if st.button("View details", key=f"trip_detail_{place['id']}"):
+                    show_attraction_details(place["id"])
+            with right:
+                if st.button("Remove", key=f"trip_remove_{place['id']}", icon=":material/close:"):
+                    st.session_state.trip_ids.discard(place["id"])
+                    st.rerun()
+    if st.button("Clear saved places", icon=":material/delete:"):
+        st.session_state.trip_ids.clear()
+        st.rerun()
+    st.warning("A day-by-day itinerary, travel times, opening-hour scheduling, and budget totals need the unfinished itinerary backend.")
+    if st.button("Ask about these places", icon=":material/chat:"):
+        names = ", ".join(p["name_en"] for p in selected)
+        st.session_state.pending_prompt = f"Tell me about {names}, including verified opening hours and ticket prices."
+        st.session_state.page = "Planner"
+        st.rerun()
 
 
 def admin_page() -> None:
@@ -382,15 +572,15 @@ def admin_page() -> None:
             daily = data.groupby("date").size().reset_index(name="queries")
             fig = px.line(daily, x="date", y="queries", markers=True, title="Questions over time")
             fig.update_layout(height=320, margin=dict(l=10, r=10, t=50, b=10), plot_bgcolor="white")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         with chart_right:
             fig = px.pie(data, names="tier", title="Verified versus supplementary responses", hole=.55)
             fig.update_layout(height=320, margin=dict(l=10, r=10, t=50, b=10))
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
     else:
         st.info("Analytics will appear after the first attraction lookup or chat request.")
     st.markdown("### Top destinations")
-    st.dataframe(pd.DataFrame([item.model_dump() for item in summary.top_cities]), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame([item.model_dump() for item in summary.top_cities]), width="stretch", hide_index=True)
 
 
 def about_page() -> None:
@@ -409,10 +599,9 @@ def about_page() -> None:
 
 def main() -> None:
     inject_styles()
-    if "page" not in st.session_state:
-        st.session_state.page = "Home"
-    if "trip_ids" not in st.session_state:
-        st.session_state.trip_ids = set()
+    st.session_state.setdefault("page", "Home")
+    st.session_state.setdefault("trip_ids", set())
+    st.session_state.setdefault("planner_messages", [])
     topbar()
     page = st.session_state.page
     if page == "Home":
@@ -425,6 +614,8 @@ def main() -> None:
         food_page()
     elif page == "Planner":
         planner_page()
+    elif page == "Trip":
+        trip_page()
     elif page == "Admin":
         admin_page()
     else:

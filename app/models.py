@@ -24,6 +24,19 @@ class Attraction(SQLModel, table=True):
     ticket_prices: List["TicketPrice"] = Relationship(back_populates="attraction")
 
 
+class AttractionPhoto(SQLModel, table=True):
+    """One sourced cover image per verified attraction."""
+    __tablename__ = "attraction_photos"
+
+    attraction_id: str = Field(primary_key=True, foreign_key="attractions.attraction_id")
+    image_url: str
+    source_page_url: str
+    author: Optional[str] = None
+    license_name: Optional[str] = None
+    license_url: Optional[str] = None
+    fetched_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+
+
 class OpeningHour(SQLModel, table=True):
     __tablename__ = "opening_hours"
 

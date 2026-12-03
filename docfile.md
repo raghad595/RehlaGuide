@@ -4,9 +4,9 @@ This status reflects the current `phase2-rag-chat` branch and its source tree, g
 
 ## Overall status
 
-The branch includes a working Phase 1 data and attraction API foundation plus a Phase 2 two-tier retrieval and grounded factual chat implementation. It also includes a Tier 2 Wikidata ingestion pipeline for supplementary historical content.
+The branch includes a working Phase 1 data and attraction API foundation plus a Phase 2 two-tier retrieval and grounded factual chat implementation. It also includes a Tier 2 Wikidata ingestion pipeline, a Streamlit traveler interface, and an imported Wikimedia Commons photo catalog for verified attractions.
 
-The complete capstone product is still unfinished because itinerary planning, replanning, the traveler interface, the admin dashboard UI, and container deployment are not implemented.
+The complete capstone product is still unfinished because itinerary planning, replanning, persistent traveler profiles, authenticated admin workflows, and container deployment are not implemented.
 
 ## Implemented
 
@@ -14,10 +14,18 @@ The complete capstone product is still unfinished because itinerary planning, re
 
 - 29 verified attractions are stored in `data/raw_csv/attractions.csv`.
 - 49 opening-hours records and 40 ticket-price records are available.
-- SQLite models cover attractions, opening hours, ticket prices, analytics events, and unverified attractions.
+- SQLite models cover attractions, attraction photos, opening hours, ticket prices, analytics events, and unverified attractions.
 - CSV ingestion normalizes days, times, dates, primary sessions, and numeric EGP values.
 - Attraction status can be updated to open or closed with a closure reason.
 - The generated local database is `data/rehlaguide.db`.
+
+### Attraction photos and attribution
+
+- `data/raw_csv/attraction_photos.csv` maps all 29 verified attraction IDs to reviewed Wikimedia Commons filenames.
+- `data/scripts/ingest_commons_photos.py` fetches the image URL, Commons source-page URL, available author and license metadata, and fetch time in one batched API request.
+- Running the importer without options previews the matches. `--write` upserts metadata into the `attraction_photos` SQLite table.
+- Streamlit attraction cards display the imported image and available attribution, and link to the Commons file page. The app does not call Commons while users browse.
+- The local SQLite database is git-ignored. A fresh checkout must ingest the attraction CSV first, then run the photo importer with `--write` to populate photo records.
 
 ### Verified RAG
 
@@ -64,7 +72,7 @@ The complete capstone product is still unfinished because itinerary planning, re
 - Phase 2 RAG and chat tests are in `tests/test_phase2_rag_and_chat.py`.
 - Wikidata ingestion tests are in `tests/test_wikidata_ingestion.py`.
 - `tests/conftest.py` isolates tests using temporary copies of SQLite and Qdrant and forces the deterministic LLM fallback.
-- The current working tree contains `data/rehlaguide.db`, `data/processed_chunks.json`, and `data/qdrant_db` generated from ingestion.
+- Generated local artifacts include `data/rehlaguide.db` (including the 29 imported photo records), `data/processed_chunks.json`, and `data/qdrant_db`.
 
 ## Not implemented
 
@@ -88,6 +96,8 @@ The complete capstone product is still unfinished because itinerary planning, re
 - `frontend/streamlit.py` now provides Home, Explore, Destinations, Restaurants & Cafés, AI Trip Planner, Admin, and About views.
 - The interface uses the supplied UI reference images for hero sections and follows their navy, gold, cream, card, badge, and map visual language.
 - Explore and Destinations provide filters, attraction cards, open-status badges, add-to-trip actions, and a Folium map.
+- Attraction cards show their Commons image, available author/license credit, and source-page link from SQLite.
+- Main navigation uses a full-width wrapping selector so labels remain readable on smaller screens.
 - The planner view connects its chat panel to the branch's grounded RAG services and displays current traveler preferences.
 - The Admin view displays analytics summary cards, query trends, response tiers, and top destinations from SQLite events.
 - Persistent itinerary cards, live itinerary generation, persistent traveler profiles, Arabic RTL layout, and authenticated admin workflows are not implemented.
@@ -109,7 +119,7 @@ The default `LLM_PROVIDER=auto` uses Gemini when configured, Groq as the next pr
 
 ## Verification note
 
-The complete branch test suite was run with the generated SQLite and Qdrant artifacts. The result was `87 passed, 11 skipped in 42.84s`.
+The existing test-suite result (`87 passed, 11 skipped in 42.84s`) predates the Commons photo importer and is recorded as a baseline. The photo metadata import was completed separately for all 29 manifest entries.
 
 ## Completion status by project area
 
@@ -123,6 +133,6 @@ The complete branch test suite was run with the generated SQLite and Qdrant arti
 | Analytics API | Implemented |
 | Itinerary generation and replanning | Not implemented |
 | Streamlit traveler frontend | Implemented as a UI and factual-chat surface |
-| Admin dashboard UI | Not implemented |
+| Admin dashboard UI | Implemented; expanded backend and authentication remain planned |
 | Docker deployment | Not implemented |
 | Full end-to-end product | Incomplete |

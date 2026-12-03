@@ -21,6 +21,7 @@ The verified tier uses structured SQLite records for operational facts and a bil
 - Tier 2 Wikidata fetching, cleaning, SQLite storage, and Qdrant indexing
 - Streamlit traveler UI with Home, Explore, Destinations, Restaurants & Cafés, AI Trip Planner, Admin, and About views
 - Folium attraction map and filterable verified attraction cards
+- One Wikimedia Commons photo per verified attraction, with available author/license attribution stored in SQLite
 - Planner chat connected to the branch's grounded RAG services
 - Phase 1, Phase 2, and Wikidata ingestion tests
 
@@ -72,7 +73,7 @@ Operational facts remain in SQLite. The verified Qdrant collection contains hist
 │       ├── rag_service.py       Two-tier retrieval and cache
 │       └── vector_store.py      Shared embedder and Qdrant client
 ├── data/
-│   ├── raw_csv/                 Verified attraction source tables
+│   ├── raw_csv/                 Verified attraction tables and Commons photo manifest
 │   ├── raw_md/                  Verified bilingual narrative content
 │   ├── raw_wikidata/            Tier 2 Wikidata snapshot and chunks
 │   └── scripts/                 Ingestion, fetch, index, and verification tools
@@ -90,6 +91,8 @@ Operational facts remain in SQLite. The verified Qdrant collection contains hist
 ## Data inventory
 
 The verified source data contains 29 attractions, 49 opening-hours records, and 40 ticket-price records across Cairo, Giza, Alexandria, Luxor, Aswan, Fayoum, Matrouh, Red Sea, and South Sinai.
+
+The photo manifest in `data/raw_csv/attraction_photos.csv` maps those attraction IDs to reviewed Wikimedia Commons filenames. Image URLs and available author, license, source-page, and fetch-time metadata are stored in SQLite's `attraction_photos` table. The Streamlit cards display the photo, its available attribution, and a link to the Commons file page. The app does not call Commons while users browse.
 
 The verified narrative corpus contains nine bilingual Markdown files. The vector pipeline creates 174 verified chunks, with three chunk types in each language for every attraction.
 
@@ -150,6 +153,20 @@ Load or refresh SQLite.
 .\.venv\Scripts\python.exe data/scripts/ingest_sql.py
 ```
 
+Preview the Commons metadata import. This makes a single batched request to Wikimedia Commons and does not write to SQLite:
+
+```powershell
+.\.venv\Scripts\python.exe data/scripts/ingest_commons_photos.py
+```
+
+Save or refresh the photo attribution records after reviewing the preview:
+
+```powershell
+.\.venv\Scripts\python.exe data/scripts/ingest_commons_photos.py --write
+```
+
+The importer enriches only the reviewed filenames in the manifest; it does not discover or automatically approve new images. On a fresh checkout, run `ingest_sql.py` first, then run the photo importer with `--write`. The generated SQLite database is git-ignored, so each checkout needs its own import.
+
 Create processed verified chunks without embedding.
 
 ```powershell
@@ -206,6 +223,14 @@ $env:PYTHONPATH = "."
 ```
 
 The default startup warmup loads the embedding model and opens Qdrant. The first startup can therefore take longer and use the model cache.
+
+## Run the Streamlit interface
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run frontend\streamlit.py
+```
+
+Attraction cards read photo URLs and attribution from SQLite. If an attraction has no imported photo record, its card displays a visual fallback.
 
 ## Testing
 
