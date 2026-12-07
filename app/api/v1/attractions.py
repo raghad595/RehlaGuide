@@ -2,7 +2,7 @@ import time
 from typing import List, Optional
 
 from cachetools import TTLCache
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlmodel import Session, col, select
 
 from app.db.database import get_session
@@ -52,6 +52,7 @@ def list_attractions(
 @router.get("/{attraction_id}", response_model=AttractionDetailResponse)
 def get_attraction(
     attraction_id: str,
+    request: Request,
     session: Session = Depends(get_session),
     x_session_id: Optional[str] = Header(None, description="Optional client session id for analytics"),
     x_language: Optional[str] = Header(None, description="Optional UI language (en/ar) for analytics"),
@@ -63,6 +64,7 @@ def get_attraction(
     if detail is None:
         detail = _load(session, key)
         _detail_cache[key] = detail
+    request.state.cache_status = "HIT" if cache_hit else "MISS"   # -> X-Cache header
     analytics_service.log_event(
         session_id=x_session_id or "anonymous",
         event_type="attraction_lookup",
@@ -94,3 +96,7 @@ def update_status(
     detail = _load(session, key)
     _detail_cache[key] = detail
     return detail
+
+
+def cache_size() -> int:
+    return len(_detail_cache)

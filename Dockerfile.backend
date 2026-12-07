@@ -1,0 +1,34 @@
+# RehlaGuide API (FastAPI + SQLite + local Qdrant + multilingual-e5-small)
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app \
+    HF_HOME=/app/.cache/huggingface
+
+WORKDIR /app
+
+# CPU-only PyTorch first: otherwise sentence-transformers pulls the multi-GB CUDA build on Linux.
+COPY requirements.txt .
+RUN pip install --index-url https://download.pytorch.org/whl/cpu torch \
+ && pip install -r requirements.txt
+
+# Bake the embedding model into the image (offline start, fast healthcheck).
+ARG EMBED_MODEL=intfloat/multilingual-e5-small
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBED_MODEL}', device='cpu')"
+
+COPY app/ app/
+COPY rag/ rag/
+COPY data/ data/
+
+# Non-root runtime user (data/ is usually bind-mounted from the host, see docker-compose.yml).
+RUN useradd --create-home --uid 1000 appuser && chown -R appuser:appuser /app
+USER appuser
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
+  CMD python -c "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=8).status == 200 else 1)"
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

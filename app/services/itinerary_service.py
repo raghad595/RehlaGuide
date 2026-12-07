@@ -531,6 +531,18 @@ def _assumptions(prefs: TripPreferences, cands: List[Candidate], budget_excluded
     return en if lang == "en" else ar
 
 
+def _freshness_note(details: Iterable[AttractionDetailResponse], lang: Lang) -> List[str]:
+    """Assumption line for scheduled stops whose verified hours/prices may be outdated."""
+    flagged = [a for a in details if a.data_freshness != "fresh"]
+    if not flagged:
+        return []
+    if lang == "en":
+        names = "; ".join(f"{a.name_en} (verified {a.last_verified_at or 'date unknown'})" for a in flagged)
+        return [f"Possibly outdated data — please confirm hours and prices on site for: {names}."]
+    names = "؛ ".join(f"{a.name_ar} (آخر تحقق {a.last_verified_at or 'غير معروف'})" for a in flagged)
+    return [f"قد تكون البيانات قديمة — يُرجى التأكد من المواعيد والأسعار في الموقع لكل من: {names}."]
+
+
 def _overflow_text(c: Candidate, lang: Lang) -> str:
     h = hours_for_day(c.a, None)
     window = f"{h.open_time_24h}–{h.close_time_24h}" if h else "—"
@@ -613,7 +625,8 @@ def generate_itinerary(db: Session, prefs: TripPreferences, itinerary_id: Option
         itinerary_id=itinerary_id or f"itn_{uuid.uuid4().hex[:12]}",
         destination_city=prefs.city if prefs.language == "en" else CITY_AR.get(prefs.city, prefs.city),
         language=prefs.language, pace=prefs.pace, visitor_group=prefs.visitor_group,
-        assumptions_made=_assumptions(prefs, cands, budget_excluded, prefs.language),
+        assumptions_made=_assumptions(prefs, cands, budget_excluded, prefs.language)
+        + _freshness_note([pl.c.a for p in plans for pl in p.placements], prefs.language),
         days=[build_day(p, prefs) for p in plans],
         overflow_suggestions=[_overflow_text(c, prefs.language) for c in overflow],
         interests=list(prefs.interests), start_date=prefs.start_date,
@@ -745,7 +758,8 @@ def replan_itinerary(
             "days": new_days, "language": lang, "visitor_group": prefs.visitor_group,
             "destination_city": prefs.city if lang == "en" else CITY_AR.get(prefs.city, prefs.city),
             "overflow_suggestions": [_overflow_text(c, lang) for c in overflow],
-            "assumptions_made": _assumptions(prefs, cands, [], lang),
+            "assumptions_made": _assumptions(prefs, cands, [], lang) + _freshness_note(
+                [by_id[s.attraction_id].a for d in new_days for s in d.stops if s.attraction_id in by_id], lang),
         })
     if not lines_en:
         lines_en.append("Nothing needed to change: every stop is still open and fits its time window.")

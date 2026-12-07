@@ -8,6 +8,7 @@ from typing import Iterable, Optional
 from sqlmodel import Session, col, select
 
 from app.db.database import engine
+from app.middleware.observability import monitor
 from app.models import AnalyticsEvent, Attraction
 from app.schemas import AnalyticsSummaryResponse, AttractionCount, CityCount
 
@@ -38,6 +39,15 @@ def log_event(
         log.exception("failed to log analytics event")
 
 
+def percentile(values, pct: float) -> float:
+    """Nearest-rank percentile (pct in 0-100); 0.0 for no data."""
+    data = sorted(values)
+    if not data:
+        return 0.0
+    rank = max(1, min(len(data), int(-(-pct * len(data) // 100))))  # ceil(pct/100 * n)
+    return float(data[rank - 1])
+
+
 def summarize(session: Session, event_type: Optional[str] = None, top_n: int = 5) -> AnalyticsSummaryResponse:
     stmt = select(AnalyticsEvent)
     if event_type:
@@ -52,7 +62,16 @@ def summarize(session: Session, event_type: Optional[str] = None, top_n: int = 5
         rows = session.exec(select(Attraction).where(col(Attraction.attraction_id).in_(top_ids))).all()
         names = {a.attraction_id: a for a in rows}
 
+    latencies = [e.latency_ms for e in events]
+    traffic = monitor.snapshot()
     return AnalyticsSummaryResponse(
+        p50_latency_ms=percentile(latencies, 50),
+        p95_latency_ms=percentile(latencies, 95),
+        current_rpm=traffic["current_rpm"],
+        peak_rpm=traffic["peak_rpm"],
+        error_rate_pct=traffic["error_rate_pct"],
+        spike_status=traffic["spike_status"],
+        spike_alert_rpm=traffic["spike_alert_rpm"],
         total_queries=total,
         cache_hit_rate_pct=round(100.0 * sum(e.cache_hit for e in events) / total, 2) if total else 0.0,
         average_latency_ms=round(sum(e.latency_ms for e in events) / total, 2) if total else 0.0,

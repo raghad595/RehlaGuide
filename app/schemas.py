@@ -63,6 +63,10 @@ class AttractionDetailResponse(BaseModel):
     closure_reason: Optional[str] = None
     opening_hours: List[OpeningHourSchema]
     ticket_prices: List[TicketPriceSchema]
+    # Phase 5 freshness guardrail: oldest verification date behind the hours/prices above
+    last_verified_at: Optional[date] = None
+    data_freshness: Literal["fresh", "stale", "unknown"] = "unknown"
+    freshness_age_days: Optional[int] = None
 
 
 # --- 2. ITINERARY & SCHEDULING CONTRACTS (/api/v1/itineraries) ---
@@ -203,6 +207,14 @@ class AnalyticsSummaryResponse(BaseModel):
     event_type_distribution: Dict[str, int]
     top_cities: List[CityCount]
     top_attractions: List[AttractionCount]
+    # Phase 5 telemetry (defaults keep older clients/tests compatible)
+    p50_latency_ms: float = 0.0
+    p95_latency_ms: float = 0.0
+    current_rpm: int = 0
+    peak_rpm: int = 0
+    error_rate_pct: float = 0.0
+    spike_status: Literal["normal", "elevated", "spike"] = "normal"
+    spike_alert_rpm: int = 60
 
 # --- 5. SESSION MEMORY CONTRACTS (/api/v1/itineraries/session) ---
 

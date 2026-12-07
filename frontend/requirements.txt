@@ -1,0 +1,7 @@
+# Frontend-only dependencies (Dockerfile.frontend). The UI never imports the backend.
+streamlit>=1.39.0
+streamlit-folium>=0.22.0
+folium>=0.17.0
+plotly>=5.24.0
+pandas>=2.2.2
+httpx>=0.27.2

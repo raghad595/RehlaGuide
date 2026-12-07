@@ -21,6 +21,7 @@ import httpx
 
 from app.core.config import get_settings
 from app.schemas import AttractionDetailResponse, OpeningHourSchema, TicketPriceSchema
+from app.services import freshness
 from app.services.query_parsing import ARABIC_RE
 from app.services.rag_service import OPERATIONAL_NUMBERS_RE, RetrievalResult, RetrievedChunk
 
@@ -45,6 +46,8 @@ WHEN <data_tier_used> IS "verified"
 - Take opening hours, ticket prices and open/closed status ONLY from <verified_operational_data>.
   Quote prices with their currency exactly as given; do not convert currencies.
 - If an attraction's Status is CLOSED, say so first and give the closure reason.
+- If its "Data freshness" is POSSIBLY OUTDATED, quote the hours/prices but clearly advise the
+  traveler to confirm them on site before visiting.
 - Use <verified_narrative_chunks> for history, highlights, visitor tips and accessibility.
 - End with the source URL(s) and the last_verified_at date for the hours/prices you cited.
 
@@ -294,6 +297,9 @@ def _attraction_card(a: AttractionDetailResponse, chunk: Optional[RetrievedChunk
         out.append(f"- Suggested visit: about {a.visit_duration_minutes} minutes")
         if about:
             out.append(f"- About: {about}")
+        caution = freshness.warning_text(a.data_freshness, a.last_verified_at, a.freshness_age_days, "en")
+        if caution:
+            out.append(caution)
         out.append(f"Source: {', '.join(sources) or 'n/a'}"
                    + (f" (last verified {verified_dates[-1]})" if verified_dates else ""))
         return "\n".join(out)
@@ -306,6 +312,9 @@ def _attraction_card(a: AttractionDetailResponse, chunk: Optional[RetrievedChunk
     out.append(f"- مدة الزيارة المقترحة: حوالي {a.visit_duration_minutes} دقيقة")
     if about:
         out.append(f"- نبذة: {about}")
+    caution = freshness.warning_text(a.data_freshness, a.last_verified_at, a.freshness_age_days, "ar")
+    if caution:
+        out.append(caution)
     out.append(f"المصدر: {'، '.join(sources) or 'غير متوفر'}"
                + (f" (آخر تحقق: {verified_dates[-1]})" if verified_dates else ""))
     return "\n".join(out)

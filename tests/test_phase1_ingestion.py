@@ -106,7 +106,9 @@ def client():
 
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok"}
+    # Phase 5 enriched /health (DB, Qdrant, caches); the "status" contract is unchanged.
+    body = client.get("/health").json()
+    assert body["status"] == "ok" and body["database"]["status"] == "ok"
 
 
 def test_list_attractions(client):

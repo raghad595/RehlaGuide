@@ -189,6 +189,11 @@ def format_operational_record(a: AttractionDetailResponse) -> str:
         "Status: OPEN" if a.is_open else f"Status: CLOSED — reason: {a.closure_reason or 'not specified'}",
         f"Typical visit duration: {a.visit_duration_minutes} minutes",
         f"Official URL: {a.official_url or 'n/a'}",
+        (f"Data freshness: FRESH (verified {a.last_verified_at}, {a.freshness_age_days} days ago)"
+         if a.data_freshness == "fresh" else
+         f"Data freshness: POSSIBLY OUTDATED (last verified {a.last_verified_at or 'unknown'}"
+         + (f", {a.freshness_age_days} days ago" if a.freshness_age_days is not None else "")
+         + ") — tell the traveler to confirm hours and prices on site"),
         "Opening hours:",
     ]
     for h in a.opening_hours:
@@ -497,3 +502,8 @@ def invalidate_rag_cache(attraction_id: Optional[str] = None) -> int:
         for k in stale:
             _cache.pop(k, None)
         return len(stale)
+
+
+def cache_size() -> int:
+    with _cache_lock:
+        return len(_cache)

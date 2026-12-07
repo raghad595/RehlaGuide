@@ -46,6 +46,18 @@ class Settings(BaseSettings):
     rag_cache_maxsize: int = 512
     rag_warmup: bool = True  # load the embedding model at server startup
 
+    # --- production hardening (Phase 5) ------------------------------------------
+    api_version: str = "v1"
+    # Seasonal-spike monitor (sliding 60 s window). >= SPIKE_ALERT_RPM -> "spike",
+    # >= SPIKE_ELEVATED_RATIO x that -> "elevated". Soft limit: requests are never
+    # rejected; responses get an X-Spike-Status header and a warning is logged.
+    spike_alert_rpm: int = 60
+    spike_elevated_ratio: float = 0.6
+    # Verified hours/prices older than this (or with no verification date) are flagged
+    # as possibly outdated, and the assistant tells travelers to confirm on site.
+    freshness_warning_days: int = 90
+    log_json: bool = True     # structured JSON access logs on the "rehlaguide" loggers
+
 
 @lru_cache
 def get_settings() -> Settings:

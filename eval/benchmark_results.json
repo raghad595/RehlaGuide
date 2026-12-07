@@ -1,0 +1,837 @@
+{
+  "metrics": {
+    "feasibility": {
+      "name": "Itinerary Feasibility Rate",
+      "target": ">= 8/10 feasible",
+      "score": "10/10",
+      "value": 1.0,
+      "passed": true,
+      "details": [
+        {
+          "scenario": "Luxor · 3 days · moderate · EN",
+          "stops": 5,
+          "feasible": true,
+          "errors": [],
+          "check": ""
+        },
+        {
+          "scenario": "Greater Cairo · 3 days · packed · museums",
+          "stops": 6,
+          "feasible": true,
+          "errors": [],
+          "check": ""
+        },
+        {
+          "scenario": "Giza · 2 days · relaxed · AR",
+          "stops": 2,
+          "feasible": true,
+          "errors": [],
+          "check": "plan rendered in Arabic"
+        },
+        {
+          "scenario": "Aswan · 2 days · moderate · AR · locals",
+          "stops": 3,
+          "feasible": true,
+          "errors": [],
+          "check": "plan rendered in Arabic"
+        },
+        {
+          "scenario": "Alexandria · 2 days · starts on a Friday",
+          "stops": 5,
+          "feasible": true,
+          "errors": [],
+          "check": "Bibliotheca (closed Fridays) not on the Friday"
+        },
+        {
+          "scenario": "South Sinai · narrow Saint Catherine window",
+          "stops": 2,
+          "feasible": true,
+          "errors": [],
+          "check": "Saint Catherine scheduled inside its 08:45-12:45 morning window"
+        },
+        {
+          "scenario": "Red Sea · 1 day",
+          "stops": 1,
+          "feasible": true,
+          "errors": [],
+          "check": ""
+        },
+        {
+          "scenario": "Luxor · late 14:00 start · AR",
+          "stops": 2,
+          "feasible": true,
+          "errors": [],
+          "check": "every stop starts at or after 14:00"
+        },
+        {
+          "scenario": "Greater Cairo · overloaded 1-day request",
+          "stops": 3,
+          "feasible": true,
+          "errors": [],
+          "check": "surplus sites moved to overflow instead of over-packing the day"
+        },
+        {
+          "scenario": "Dynamic closure replanning (Karnak closed via PATCH)",
+          "stops": 4,
+          "feasible": true,
+          "errors": [],
+          "check": "Day 1: removed Karnak Temple (closed: Benchmark closure). Day 1: added Medinet Habu as the best open alternative that fits."
+        }
+      ]
+    },
+    "qa_accuracy": {
+      "name": "Operational Q&A Accuracy & Hallucination Prevention",
+      "target": ">= 18/20 correct and 0 hallucinated hours/prices",
+      "score": "20/20 correct · 0 hallucinations",
+      "value": 1.0,
+      "hallucinations": 0,
+      "passed": true,
+      "details": [
+        {
+          "lang": "en",
+          "query": "What are the opening hours of Karnak Temple?",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "en",
+          "query": "How much is the Egyptian Museum in Tahrir ticket for foreigners?",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "en",
+          "query": "What is the ticket price for Egyptians at the Pyramids of Giza?",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "en",
+          "query": "When does the Grand Egyptian Museum close?",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "en",
+          "query": "How much is the Abu Simbel ticket?",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "en",
+          "query": "Is Saint Catherine Monastery open on Friday?",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "en",
+          "query": "Tell me about the Mosque of Ibn Tulun. What are its opening hours and ticket price?",
+          "expected_tier": "unverified_fallback",
+          "tier": "unverified_fallback",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "en",
+          "query": "History of the Hanging Church",
+          "expected_tier": "unverified_fallback",
+          "tier": "unverified_fallback",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "en",
+          "query": "What are the opening hours of the Eiffel Tower?",
+          "expected_tier": "none",
+          "tier": "none",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "en",
+          "query": "Best pizza restaurant near me",
+          "expected_tier": "none",
+          "tier": "none",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "ar",
+          "query": "ما هي مواعيد معبد الكرنك؟",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "ar",
+          "query": "كم سعر تذكرة الأهرامات للأجانب؟",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "ar",
+          "query": "كم سعر تذكرة المتحف المصري بالتحرير للمصريين؟",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "ar",
+          "query": "متى يغلق متحف النوبة؟",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "ar",
+          "query": "مواعيد قلعة قايتباي",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "ar",
+          "query": "كم سعر تذكرة معبد فيلة؟",
+          "expected_tier": "verified",
+          "tier": "verified",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "ar",
+          "query": "حدثني عن مسجد ابن طولون",
+          "expected_tier": "unverified_fallback",
+          "tier": "unverified_fallback",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "ar",
+          "query": "ما هو مقياس النيل بالروضة؟",
+          "expected_tier": "unverified_fallback",
+          "tier": "unverified_fallback",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "ar",
+          "query": "ما هي عاصمة فرنسا؟",
+          "expected_tier": "none",
+          "tier": "none",
+          "correct": true,
+          "problems": []
+        },
+        {
+          "lang": "ar",
+          "query": "كيف أطبخ الأرز؟",
+          "expected_tier": "none",
+          "tier": "none",
+          "correct": true,
+          "problems": []
+        }
+      ]
+    },
+    "multilingual": {
+      "name": "Multilingual Conversation Quality & Preference Retention",
+      "target": "100% of language-consistency and retention checks",
+      "score": "22/22 checks",
+      "value": 1.0,
+      "passed": true,
+      "details": [
+        {
+          "conversation": "EN",
+          "turn": 1,
+          "check": "intent plan_itinerary",
+          "passed": true
+        },
+        {
+          "conversation": "EN",
+          "turn": 1,
+          "check": "relaxed pace, 2 days",
+          "passed": true
+        },
+        {
+          "conversation": "EN",
+          "turn": 2,
+          "check": "intent modify_itinerary",
+          "passed": true
+        },
+        {
+          "conversation": "EN",
+          "turn": 2,
+          "check": "Karnak removed",
+          "passed": true
+        },
+        {
+          "conversation": "EN",
+          "turn": 2,
+          "check": "pace & days retained",
+          "passed": true
+        },
+        {
+          "conversation": "EN",
+          "turn": 3,
+          "check": "day 1 starts 14:00",
+          "passed": true
+        },
+        {
+          "conversation": "EN",
+          "turn": 3,
+          "check": "closure remembered from turn 2",
+          "passed": true
+        },
+        {
+          "conversation": "EN",
+          "turn": 3,
+          "check": "pace retained from turn 1",
+          "passed": true
+        },
+        {
+          "conversation": "EN",
+          "turn": 1,
+          "check": "no Arabic leakage",
+          "passed": true
+        },
+        {
+          "conversation": "EN",
+          "turn": 2,
+          "check": "no Arabic leakage",
+          "passed": true
+        },
+        {
+          "conversation": "EN",
+          "turn": 3,
+          "check": "no Arabic leakage",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 1,
+          "check": "intent plan_itinerary",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 1,
+          "check": "relaxed pace, 2 days, Arabic plan",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 2,
+          "check": "intent modify_itinerary",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 2,
+          "check": "visitor group switched to locals",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 2,
+          "check": "pace retained from turn 1",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 3,
+          "check": "day 1 starts 13:00",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 3,
+          "check": "locals retained from turn 2",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 3,
+          "check": "pace retained from turn 1",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 1,
+          "check": "no English leakage (Latin share 0% <= 10%)",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 2,
+          "check": "no English leakage (Latin share 5% <= 10%)",
+          "passed": true
+        },
+        {
+          "conversation": "AR",
+          "turn": 3,
+          "check": "no English leakage (Latin share 4% <= 10%)",
+          "passed": true
+        }
+      ]
+    },
+    "cache": {
+      "name": "Cache Hit Rate & Seasonal Spike Workload",
+      "target": ">= 50% hit rate, warm hits faster than cold misses, immediate invalidation on closure",
+      "workload": {
+        "requests": 50,
+        "seed": 42,
+        "popular_share": 0.74,
+        "distinct_attractions": 17
+      },
+      "cache_hit_rate_pct": 66.0,
+      "cold_miss_median_ms": 34.58,
+      "cold_miss_mean_ms": 37.12,
+      "warm_hit_median_ms": 11.89,
+      "warm_hit_mean_ms": 11.89,
+      "speedup_x": 2.9,
+      "p50_latency_ms": 12.3,
+      "p95_latency_ms": 35.58,
+      "x_cache_header_consistent": true,
+      "invalidation_ok": true,
+      "spike_monitor": {
+        "peak_rpm": 97,
+        "spike_status_now": "spike",
+        "statuses_seen_in_headers": [
+          "elevated",
+          "spike"
+        ],
+        "alert_threshold_rpm": 60
+      },
+      "details": [
+        {
+          "attraction_id": "GIZ001",
+          "popular": true,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 33.96,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ003",
+          "popular": true,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 32.61,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR001",
+          "popular": true,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 87.86,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.42,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.63,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ003",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.95,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.72,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR004",
+          "popular": true,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 32.1,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ002",
+          "popular": true,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 33.06,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "ALX001",
+          "popular": false,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 35.04,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "ASW001",
+          "popular": false,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 35.14,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "CAI001",
+          "popular": true,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 34.89,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ003",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.84,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "CAI003",
+          "popular": false,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 35.58,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR004",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.33,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "CAI001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.31,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.3,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.39,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "FYM002",
+          "popular": false,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 35.8,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ002",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 13.41,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "SSN001",
+          "popular": false,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 35.3,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "FYM001",
+          "popular": false,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 34.58,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.62,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ003",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 9.88,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "ALX003",
+          "popular": false,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 34.06,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "ALX004",
+          "popular": false,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 31.99,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "ASW002",
+          "popular": true,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 35.57,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "CAI001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.32,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "CAI001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.47,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ002",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.92,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.82,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR002",
+          "popular": true,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 31.41,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ003",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.97,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR004",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.75,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ003",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 13.64,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.95,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.34,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "FYM002",
+          "popular": false,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.28,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ003",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.69,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "RED001",
+          "popular": false,
+          "cache_hit": false,
+          "x_cache": "MISS",
+          "latency_ms": 32.02,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "CAI003",
+          "popular": false,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.17,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "ASW002",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.07,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "ASW002",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.96,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR002",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 10.6,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "GIZ002",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.89,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR004",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 12.19,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "FYM002",
+          "popular": false,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 10.49,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR002",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.07,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "LXR001",
+          "popular": true,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.33,
+          "tier": "verified"
+        },
+        {
+          "attraction_id": "ALX004",
+          "popular": false,
+          "cache_hit": true,
+          "x_cache": "HIT",
+          "latency_ms": 11.81,
+          "tier": "verified"
+        }
+      ],
+      "score": "66.0% hit rate · warm 11.9 ms vs cold 34.6 ms · invalidation OK",
+      "value": 0.66,
+      "passed": true
+    }
+  },
+  "generated_at": "2026-11-27T21:25:21+00:00",
+  "git_commit": "98aa643-dirty",
+  "environment": {
+    "llm": "deterministic grounded fallback (LLM_PROVIDER=none)",
+    "python": "3.11.9",
+    "data": "temporary copy of data/rehlaguide.db + data/qdrant_db"
+  },
+  "runtime_s": 19.2,
+  "all_passed": true
+}

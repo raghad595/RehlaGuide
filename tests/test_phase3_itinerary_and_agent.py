@@ -30,69 +30,8 @@ def _m(hhmm: str) -> int:
 
 
 # --------------------------------------------------------------------------- the validator
-def assert_itinerary_feasible(itin, expect_days=None):
-    """Raises AssertionError listing every violation. Checks (against SQLite, not the planner):
-    1 no overlaps incl. transit; 2 inside an opening window of an hours row open that day;
-    3 no closed attraction; 4 no duplicates; 5 pace limits (stops & visit+transit minutes)."""
-    if isinstance(itin, dict):
-        itin = ItineraryResponse.model_validate(itin)
-    rule = PACE_RULES[itin.pace]
-    errors, seen = [], set()
-    with Session(engine) as s:
-        attractions = {a.attraction_id: a for a in s.exec(select(Attraction)).all()}
-        hours = {}
-        for h in s.exec(select(OpeningHour)).all():
-            hours.setdefault(h.attraction_id, []).append(h)
-    if expect_days is not None and len(itin.days) != expect_days:
-        errors.append(f"expected {expect_days} days, got {len(itin.days)}")
-    for d in itin.days:
-        tag = f"day {d.day_number}"
-        if len(d.stops) > rule.max_stops:
-            errors.append(f"{tag}: {len(d.stops)} stops > {rule.max_stops} ({itin.pace})")
-        active = sum(st.visit_duration_minutes + st.transit_from_prev_minutes for st in d.stops)
-        if active != d.total_active_minutes:
-            errors.append(f"{tag}: total_active_minutes {d.total_active_minutes} != recomputed {active}")
-        if active > rule.max_active_minutes:
-            errors.append(f"{tag}: {active} active min > {rule.max_active_minutes} ({itin.pace})")
-        weekday = WEEKDAYS[d.date.weekday()] if d.date else None
-        prev_end = None
-        for i, st in enumerate(d.stops):
-            sid = f"{tag} stop {i + 1} {st.attraction_id}"
-            if not (HHMM.match(st.start_time) and HHMM.match(st.end_time)):
-                errors.append(f"{sid}: bad time format")
-                continue
-            start, end = _m(st.start_time), _m(st.end_time)
-            if end - start != st.visit_duration_minutes or st.visit_duration_minutes <= 0:
-                errors.append(f"{sid}: end-start {end - start} != visit {st.visit_duration_minutes}")
-            if i == 0 and st.transit_from_prev_minutes != 0:
-                errors.append(f"{sid}: first stop must have 0 transit")
-            if i == 0 and start < _m(d.day_start_time):
-                errors.append(f"{sid}: starts {st.start_time} before day start {d.day_start_time}")
-            if prev_end is not None and start < prev_end + st.transit_from_prev_minutes:
-                errors.append(f"{sid}: overlap ({st.start_time} < prev end + {st.transit_from_prev_minutes} min)")
-            prev_end = end
-            a = attractions.get(st.attraction_id)
-            if a is None:
-                errors.append(f"{sid}: not a verified Tier 1 attraction")
-                continue
-            if not a.is_open:
-                errors.append(f"{sid}: attraction is CLOSED in SQLite")
-            if st.attraction_id in seen:
-                errors.append(f"{sid}: duplicate attraction")
-            seen.add(st.attraction_id)
-            if st.visit_duration_minutes > a.visit_duration_minutes:
-                errors.append(f"{sid}: visit longer than verified duration")
-            if st.visit_duration_minutes < a.visit_duration_minutes and not st.shortened_visit:
-                errors.append(f"{sid}: visit shortened without being flagged")
-            windows = [h for h in hours.get(st.attraction_id, [])
-                       if h.open_time_24h and h.close_time_24h and (weekday is None or weekday in h.open_days_list)]
-            ok = any(_m(h.open_time_24h) <= start and end <= _m(h.close_time_24h)
-                     and (h.last_entry_24h is None or start <= _m(h.last_entry_24h)) for h in windows)
-            if not ok:
-                errors.append(f"{sid}: {st.start_time}-{st.end_time} outside every opening window "
-                              f"{[(h.open_time_24h, h.close_time_24h, h.last_entry_24h) for h in windows]} on {weekday}")
-    assert not errors, "Infeasible itinerary:\n  " + "\n  ".join(errors)
-    return True
+# Shared with the evaluation benchmark (eval/run_benchmark.py); see eval/feasibility.py.
+from eval.feasibility import assert_itinerary_feasible  # noqa: E402,F401
 
 
 def stop_ids(itin):

@@ -29,3 +29,4 @@ plotly>=5.24.0
 
 # Testing
 pytest>=8.3.0
+pyyaml>=6.0          # docker-compose.yml checks in tests

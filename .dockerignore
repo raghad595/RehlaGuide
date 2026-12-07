@@ -1,0 +1,26 @@
+# Keep images small and secret-free
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.git/
+.gitignore
+.env
+.env.*
+!.env.example
+tests/
+.pytest_cache/
+.playwright-mcp/
+.vscode/
+.idea/
+eval/benchmark_results.json
+docs/
+scripts/
+*.log
+# Regenerated / lock files that must not be baked into the image
+data/qdrant_db/.lock
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/raw_wikidata/wiki_summary_cache.json
+data/raw_wikidata/processed_wikidata_chunks.json

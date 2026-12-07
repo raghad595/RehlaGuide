@@ -4,7 +4,7 @@ import streamlit as st
 
 from frontend import api_client
 from frontend.i18n import t
-from frontend.ui import init_state, lang, show_error
+from frontend.ui import init_state, lang, pill, show_error
 
 init_state()
 lg = lang()
@@ -26,6 +26,20 @@ k1.metric(t("kpi_total", lg), f"{total:,}", border=True)
 k2.metric(t("kpi_cache", lg), f"{data['cache_hit_rate_pct']:.1f}%", border=True)
 k3.metric(t("kpi_latency", lg), f"{data['average_latency_ms']:.0f} ms", border=True)
 k4.metric(t("kpi_verified", lg), f"{verified_rate:.1f}%", border=True)
+
+# --- System Health & Seasonal Spike Monitor (Phase 5 fields; .get() keeps older backends working)
+SPIKE_KIND = {"normal": "verified", "elevated": "unverified", "spike": "none"}
+spike = data.get("spike_status", "normal")
+with st.container(border=True):
+    st.markdown(f"**🩺 {t('health_strip', lg)}** &nbsp; "
+                + pill(f"{t('spike_label', lg)}: {t('spike_' + spike, lg)}", SPIKE_KIND.get(spike, "none")),
+                unsafe_allow_html=True)
+    h1, h2, h3, h4 = st.columns(4)
+    h1.metric(t("p50", lg), f"{data.get('p50_latency_ms', 0):.0f} ms")
+    h2.metric(t("p95", lg), f"{data.get('p95_latency_ms', 0):.0f} ms")
+    h3.metric(t("rpm", lg), t("rpm_value", lg, cur=data.get("current_rpm", 0), peak=data.get("peak_rpm", 0)))
+    h4.metric(t("error_rate", lg), f"{data.get('error_rate_pct', 0):.1f}%")
+    st.caption(t("spike_help", lg, limit=data.get("spike_alert_rpm", 60)))
 
 if total == 0:
     st.info(t("analytics_empty", lg))

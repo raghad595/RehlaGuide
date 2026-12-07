@@ -1,0 +1,45 @@
+# RehlaGuide: one-command startup
+#   docker compose up --build
+#   API  -> http://localhost:8000/docs     UI -> http://localhost:8501
+#
+# IMPORTANT: ./data (SQLite + local Qdrant) is bind-mounted. Local Qdrant allows ONE process per
+# folder, so stop any locally running `uvicorn` / ingestion script before `docker compose up`.
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: rehlaguide-backend:latest
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env          # API keys etc.; optional so the stack also runs without one
+        required: false
+    environment:
+      # Paths inside the container (override any host paths that may be set in .env)
+      DATABASE_PATH: /app/data/rehlaguide.db
+      QDRANT_PATH: /app/data/qdrant_db
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=8).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 3
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    image: rehlaguide-frontend:latest
+    ports:
+      - "8501:8501"
+    environment:
+      API_BASE_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped

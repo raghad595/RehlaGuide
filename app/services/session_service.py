@@ -68,6 +68,11 @@ def record_turn(session_id: str, role: str, content: str) -> None:
         save_session(s)
 
 
+def session_count() -> int:
+    with _lock:
+        return len(_sessions)
+
+
 def clear_all() -> None:
     with _lock:
         _sessions.clear()
@@ -112,7 +117,12 @@ MODIFY_CUE_RE = re.compile(
     r"make it|switch|update|closed|shut|cancel|reschedule|move)\b"
     r"|بدل|بدلا|غير|غيّر|تغيير|اجعل|خلي|خليه|خليها|ابدا|ابدأ|نبدا|مغلق|مقفول|تخطي|تخطى|استبعد|احذف|بدون|الغ|"
     r"متاخر|متأخر|بعد الظهر|لسنا|مش اجانب")
-QUESTION_START_RE = re.compile(r"^\s*(is|are|does|do|when|what time|how much|هل|متي|متى|كم)\b")
+# A factual question (answered by Q&A even if it mentions "Egyptians" or a city). "What if ..." /
+# "ماذا لو ..." is deliberately NOT a question: it is how travelers report a closure to replan.
+# (Matched against normalize()d text, so Arabic hamza/taa-marbuta forms are already unified.)
+QUESTION_START_RE = re.compile(
+    r"^\s*(?:is|are|was|were|does|do|did|can|could|will|would|should|when|where|which|who|whom|whose|why|how|"
+    r"what(?!\s+if\b)|tell me|هل|متي|كم|ما(?!ذا لو)(?=\s)|ماذا(?! لو)|اين|لماذا|كيف|من هو|من هي)\b")
 
 _RELAXED = r"relax(?:ed|ing)?|slow|comfortable|easy|leisurely|chill|take it easy|laid[- ]back|مريح|مريحه|هادي|هاديه|هادئ|هادئه|بهدوء|علي مهل|براحه"
 _PACKED = r"packed|busy|intense|intensive|fast|full|as much as possible|maximi[sz]e|marathon|مكثف|مكثفه|مزدحم|سريع|كثير|اكبر عدد"

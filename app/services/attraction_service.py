@@ -5,11 +5,16 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, select
 
 from app.models import Attraction
+from app.services import freshness
 from app.schemas import AttractionDetailResponse, OpeningHourSchema, TicketPriceSchema
 
 
 def to_detail(a: Attraction) -> AttractionDetailResponse:
+    oldest = freshness.oldest_verification([*(h.last_verified_at for h in a.opening_hours),
+                                            *(t.last_verified_at for t in a.ticket_prices)])
+    status, age = freshness.assess(oldest)
     return AttractionDetailResponse(
+        last_verified_at=oldest, data_freshness=status, freshness_age_days=age,
         attraction_id=a.attraction_id,
         name_en=a.name_en,
         name_ar=a.name_ar,
