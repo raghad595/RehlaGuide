@@ -19,16 +19,17 @@ class Settings(BaseSettings):
     # --- storage ---------------------------------------------------------------
     database_path: Path = PROJECT_ROOT / "data" / "rehlaguide.db"
     qdrant_path: Path = PROJECT_ROOT / "data" / "qdrant_db"
+    community_qdrant_path: Path = PROJECT_ROOT / "data" / "community_qdrant_db"
     verified_collection: str = "rehlaguide_attractions"
     unverified_collection: str = "rehlaguide_wikidata_unverified"
     embed_model: str = "intfloat/multilingual-e5-small"
 
     # --- LLM -------------------------------------------------------------------
-    # "auto" = Gemini if GEMINI_API_KEY is set (with Groq as backup if GROQ_API_KEY is
-    # set), else Groq, else the deterministic grounded fallback. "none" forces the fallback.
+    # Gemini is the default; missing keys or failed calls use grounded deterministic answers.
+    # "auto" allows Groq as an explicitly configured fallback; "none" forces deterministic answers.
     # Model names were checked against both APIs on 2026-11-12; providers retire models,
     # so if you get HTTP 404, list current ones (GET .../v1beta/models, GET .../openai/v1/models).
-    llm_provider: Literal["auto", "gemini", "groq", "none"] = "auto"
+    llm_provider: Literal["auto", "gemini", "groq", "none"] = "gemini"
     gemini_api_key: Optional[str] = None
     gemini_model: str = "gemini-3.5-flash"
     groq_api_key: Optional[str] = None
@@ -45,6 +46,7 @@ class Settings(BaseSettings):
     rag_cache_ttl_seconds: int = 600
     rag_cache_maxsize: int = 512
     rag_warmup: bool = True  # load the embedding model at server startup
+    api_access_key: Optional[str] = None  # when set, every /api/v1 request needs X-API-Key
 
 
 @lru_cache

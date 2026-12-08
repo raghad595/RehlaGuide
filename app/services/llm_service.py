@@ -1,8 +1,8 @@
-"""Grounded answer generation: Gemini, Groq, or a deterministic template fallback.
+"""Grounded answer generation: Gemini by default, or deterministic template fallback.
 
-Provider choice (LLM_PROVIDER in .env): "auto" (default) uses Gemini if GEMINI_API_KEY is
-set, else Groq if GROQ_API_KEY is set, else the deterministic fallback. "none" forces the
-fallback (used by the test suite so it never calls the network).
+Provider choice (LLM_PROVIDER in .env): "gemini" (default) uses Gemini when its key is set;
+otherwise answers use the deterministic fallback. "auto" can use Groq as a fallback, while
+"groq" explicitly selects it. "none" forces deterministic answers (used by tests).
 
 Guardrails applied to every LLM answer (falls back to the deterministic answer on failure):
   - an Arabic question must get an answer containing Arabic script;
@@ -124,7 +124,7 @@ def build_user_prompt(
 
 
 def provider_chain() -> List[str]:
-    """Providers to try in order. In "auto" mode Groq backs up Gemini (e.g. on a 503 overload)."""
+    """Providers to try in order. Gemini mode has no Groq fallback."""
     primary = resolve_provider()
     if primary == "deterministic":
         return []
@@ -143,6 +143,11 @@ def generate_answer(
     """Returns (answer_text, provider_used)."""
     fallback = deterministic_answer(result)
     if result.tier == "none":
+        return fallback, "deterministic"
+    # For catalog discovery, the verified records are already the complete answer.
+    # Returning them directly avoids a generated answer adding places or claims that
+    # are not in the catalog.
+    if result.tier == "verified" and result.match_method == "discovery":
         return fallback, "deterministic"
     if result.tier == "verified" and result.attractions and _OPENING_HOURS_QUESTION.search(result.query):
         return _opening_hours_answer(result), "deterministic"
@@ -294,11 +299,50 @@ def _call_provider_json(provider: str, system: str, user: str) -> str:
 
 # --------------------------------------------------------------------------- deterministic answers
 def deterministic_answer(result: RetrievalResult) -> str:
+    if result.tier == "verified" and result.attractions and result.match_method == "discovery":
+        return _discovery_answer(result)
     if result.tier == "verified" and result.attractions:
         return _verified_answer(result)
     if result.tier == "unverified_fallback" and result.unverified_chunks:
         return _unverified_answer(result)
+    if result.tier == "none" and result.filters.cities and re.search(
+        r"\b(beach|beaches|coast|coastal|cafe|cafes|coffee|breakfast)\b|شاطئ|شواطئ|مقهى|مقاهي|قهوة|إفطار|فطور",
+        result.query,
+        re.IGNORECASE,
+    ):
+        city = result.filters.city_label or result.filters.cities[0]
+        if result.language == "ar":
+            return (
+                f"لا أملك قائمة شاطئ موثقة في {city}، لذلك لا أستطيع تأكيد ساعات الشاطئ أو أسعاره. "
+                "يمكنك البحث عن المقاهي من صفحة «مطاعم ومقاهي». ولإنشاء جدول، احفظ الأماكن المتاحة أولًا ثم استخدم مخطط الرحلة."
+            )
+        return (
+            f"I don’t have a verified beach listing for {city}, so I can’t confirm beach hours or fees. "
+            "You can find cafés on the Restaurants & cafés page. To build a timed itinerary, save the available places first and use the trip planner."
+        )
     return _none_answer(result.language)
+
+
+def _discovery_answer(result: RetrievalResult) -> str:
+    """List only verified catalog matches for place discovery requests."""
+    if result.language == "ar":
+        lines = ["أماكن تطابق بحثك من دليل RehlaGuide الموثق:"]
+        for place in result.attractions:
+            name = place.name_ar or place.name_en
+            status = "مفتوح" if place.is_open else "مغلق حاليًا"
+            lines.append(
+                f"- **{name}** — {place.city} · {place.category} · "
+                f"حوالي {place.visit_duration_minutes} دقيقة · {status}"
+            )
+        return "\n".join(lines)
+    lines = ["Here are verified catalog places matching your search:"]
+    for place in result.attractions:
+        status = "Open" if place.is_open else "Currently closed"
+        lines.append(
+            f"- **{place.name_en}** — {place.city} · {place.category} · "
+            f"about {place.visit_duration_minutes} minutes · {status}"
+        )
+    return "\n".join(lines)
 
 
 def _excerpt(chunk: Optional[RetrievedChunk], max_chars: int = 380) -> str:

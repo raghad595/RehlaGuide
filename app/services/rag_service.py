@@ -27,7 +27,7 @@ from functools import lru_cache
 from typing import Any, Dict, Hashable, List, Literal, Optional, Sequence, Tuple
 
 from cachetools import TTLCache
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import get_settings
 from app.models import Attraction
@@ -92,7 +92,7 @@ OPERATIONAL_WORDS_RE = re.compile(
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?؟])\s+|\n+")
 
 LIST_CUES_RE = re.compile(
-    r"\b(which|what are|list|best|top|recommend|suggest|any|options|places)\b"
+    r"\b(which|what are|list|best|top|recommend|suggest|any|options|places|beach|beaches|coast|coastal)\b"
     r"|ما هي|ما هى|ماهي|ما افضل|افضل|اقترح|ترشح|رشح|اماكن|قائمه|اي ",
 )
 
@@ -415,10 +415,26 @@ def retrieve(query: str, language: Literal["en", "ar"], session: Session) -> Ret
     if named_t2:
         return _finish_unverified(result, named_t2, "unverified_name")
 
-    # 3. Discovery query constrained by city/category that matches verified attractions.
-    if filtered_hits and (filters.cities or filters.categories) and LIST_CUES_RE.search(normalize(query)):
-        ids = _distinct([h.payload.get("attraction_id") for h in filtered_hits])[:MAX_DISCOVERY_ATTRACTIONS]
-        return _finish_verified(result, session, ids, filtered_hits, "discovery")
+    # 3. Discovery requests should use the verified SQL catalog as the source of
+    # truth. Qdrant is useful for ranking, but a sparse/missing vector result must
+    # not make a valid city/category request look unsupported.
+    if (filters.cities or filters.categories) and LIST_CUES_RE.search(normalize(query)):
+        statement = select(Attraction)
+        if filters.cities:
+            statement = statement.where(col(Attraction.city).in_(filters.cities))
+        if filters.categories:
+            statement = statement.where(col(Attraction.category).in_(filters.categories))
+        if filters.max_duration_minutes:
+            statement = statement.where(Attraction.visit_duration_minutes <= filters.max_duration_minutes)
+        rows = session.exec(statement).all()
+        rows.sort(key=lambda row: (not row.is_open, row.visit_duration_minutes, row.attraction_id))
+        if rows:
+            ids = [row.attraction_id for row in rows[:MAX_DISCOVERY_ATTRACTIONS]]
+            return _finish_verified(result, session, ids, filtered_hits, "discovery")
+        # A constrained request with no catalog rows is a real no-match. Do not
+        # let a semantically nearby landmark (for example, a bridge) stand in for
+        # a beach and invite the model to invent beach-specific details.
+        return result
 
     # 4. Strong Tier 1 semantic match, unless the user names something we don't cover.
     if (t1_hits and result.top_score_verified >= settings.tier1_min_score

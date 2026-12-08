@@ -12,7 +12,10 @@ from typing import Iterable, Optional
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, select
 
-from app.models import ActiveItinerary, Attraction, ConversationSession, SavedTripPlace, TravelerProfile
+from app.models import (
+    ActiveItinerary, Attraction, CommunityPlace, ConversationSession,
+    SavedCommunityTripPlace, SavedTripPlace, TravelerProfile,
+)
 from app.schemas import (
     BudgetBreakdown, BudgetLineItem, DayItinerary, ItineraryGenerateRequest,
     ItineraryProgressUpdate, ItineraryReplanRequest, ItineraryResponse,
@@ -22,6 +25,8 @@ from app.services import analytics_service
 from app.services.routing_service import get_intercity_leg
 
 PACE_MINUTES = {"relaxed": 330, "moderate": 450, "packed": 570}
+COMMUNITY_ID_PREFIX = "OSM-"
+COMMUNITY_VISIT_MINUTES = {"restaurant": 60, "cafe": 60, "beach": 120, "attraction": 60, "historic_site": 60}
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 PRICE_RE = re.compile(r"(?:EGP\s*)?(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
@@ -34,12 +39,80 @@ def _ensure_session(db: Session, session_id: str) -> None:
 
 
 def list_saved_places(db: Session, session_id: str) -> list[str]:
-    rows = db.exec(select(SavedTripPlace).where(SavedTripPlace.session_id == session_id)
-                   .order_by(SavedTripPlace.created_at, SavedTripPlace.attraction_id)).all()
-    return [row.attraction_id for row in rows]
+    verified_rows = db.exec(select(SavedTripPlace).where(SavedTripPlace.session_id == session_id)
+                            .order_by(SavedTripPlace.created_at, SavedTripPlace.attraction_id)).all()
+    community_rows = db.exec(select(SavedCommunityTripPlace).where(SavedCommunityTripPlace.session_id == session_id)
+                             .order_by(SavedCommunityTripPlace.created_at, SavedCommunityTripPlace.place_id)).all()
+    ordered = [(row.created_at, row.attraction_id) for row in verified_rows]
+    ordered.extend((row.created_at, community_trip_id(row.place_id)) for row in community_rows)
+    return [value for _, value in sorted(ordered, key=lambda item: (item[0], item[1]))]
+
+
+def community_trip_id(place_id: str) -> str:
+    """Encode OSM type/id without a slash so it is safe in API path segments."""
+    osm_type, separator, osm_id = place_id.partition("/")
+    return f"{COMMUNITY_ID_PREFIX}{osm_type.upper()}-{osm_id}" if separator else f"{COMMUNITY_ID_PREFIX}{place_id.upper()}"
+
+
+def _community_place_id(trip_id: str) -> Optional[str]:
+    if not trip_id.upper().startswith(COMMUNITY_ID_PREFIX):
+        return None
+    parts = trip_id[len(COMMUNITY_ID_PREFIX):].split("-", 1)
+    if len(parts) != 2 or parts[0].lower() not in {"node", "way", "relation"} or not parts[1].isdigit():
+        return None
+    return f"{parts[0].lower()}/{parts[1]}"
+
+
+def community_place_id_from_trip_id(trip_id: str) -> Optional[str]:
+    return _community_place_id(trip_id)
+
+
+def saved_place_records(db: Session, session_id: str) -> list:
+    """Return saved verified and community places in the common scheduler shape."""
+    ids = list_saved_places(db, session_id)
+    verified_ids = [value for value in ids if not _community_place_id(value)]
+    community_by_trip = {value: _community_place_id(value) for value in ids if _community_place_id(value)}
+    records = []
+    if verified_ids:
+        records.extend(db.exec(
+            select(Attraction).where(col(Attraction.attraction_id).in_(verified_ids))
+            .options(selectinload(Attraction.opening_hours), selectinload(Attraction.ticket_prices))
+        ).all())
+    if community_by_trip:
+        by_id = {
+            row.place_id: row for row in db.exec(
+                select(CommunityPlace).where(col(CommunityPlace.place_id).in_(list(community_by_trip.values())))
+            ).all()
+        }
+        for trip_id, place_id in community_by_trip.items():
+            place = by_id.get(place_id)
+            if place is None:
+                continue
+            records.append(SimpleNamespace(
+                attraction_id=trip_id, name_en=place.name, name_ar=place.name_ar or place.name,
+                city=place.city, category=place.category,
+                visit_duration_minutes=COMMUNITY_VISIT_MINUTES.get(place.category, 60),
+                latitude=place.latitude, longitude=place.longitude, official_url=place.source_url,
+                is_open=True, closure_reason=None, opening_hours=[], ticket_prices=[], is_community=True,
+            ))
+    by_id = {row.attraction_id: row for row in records}
+    return [by_id[value] for value in ids if value in by_id]
 
 
 def save_place(db: Session, session_id: str, attraction_id: str) -> SavedTripPlaceResponse:
+    community_id = _community_place_id(attraction_id)
+    if community_id:
+        community = db.get(CommunityPlace, community_id)
+        if community is None:
+            raise ValueError(f"Community place '{community_id}' is not in the local catalog.")
+        _ensure_session(db, session_id)
+        row = db.get(SavedCommunityTripPlace, (session_id, community_id))
+        if row is None:
+            row = SavedCommunityTripPlace(session_id=session_id, place_id=community_id)
+            db.add(row)
+            db.commit()
+            db.refresh(row)
+        return SavedTripPlaceResponse(session_id=session_id, attraction_id=community_trip_id(community_id), created_at=row.created_at)
     attraction_id = attraction_id.upper()
     if db.get(Attraction, attraction_id) is None:
         raise ValueError(f"Attraction '{attraction_id}' is not in the verified catalog.")
@@ -54,6 +127,13 @@ def save_place(db: Session, session_id: str, attraction_id: str) -> SavedTripPla
 
 
 def remove_place(db: Session, session_id: str, attraction_id: str) -> None:
+    community_id = _community_place_id(attraction_id)
+    if community_id:
+        row = db.get(SavedCommunityTripPlace, (session_id, community_id))
+        if row is not None:
+            db.delete(row)
+            db.commit()
+        return
     row = db.get(SavedTripPlace, (session_id, attraction_id.upper()))
     if row is not None:
         db.delete(row)
@@ -360,16 +440,33 @@ def _build_itinerary(
     requested_ids = list(dict.fromkeys(value.upper() for value in request.attraction_ids))
     if not requested_ids and use_saved_if_empty:
         requested_ids = list_saved_places(db, request.session_id)
-    stmt = (select(Attraction).where(col(Attraction.attraction_id).in_(requested_ids))
+    verified_ids = [value for value in requested_ids if not _community_place_id(value)]
+    community_ids = {value: _community_place_id(value) for value in requested_ids if _community_place_id(value)}
+    stmt = (select(Attraction).where(col(Attraction.attraction_id).in_(verified_ids))
             .options(selectinload(Attraction.opening_hours), selectinload(Attraction.ticket_prices)))
-    found = {row.attraction_id: row for row in db.exec(stmt).all()}
+    found = {row.attraction_id: row for row in db.exec(stmt).all()} if verified_ids else {}
+    community_found = {}
+    if community_ids:
+        rows = db.exec(select(CommunityPlace).where(col(CommunityPlace.place_id).in_(list(community_ids.values())))).all()
+        by_osm_id = {row.place_id: row for row in rows}
+        for trip_id, place_id in community_ids.items():
+            community = by_osm_id.get(place_id)
+            if community is None:
+                continue
+            community_found[trip_id] = SimpleNamespace(
+                attraction_id=trip_id, name_en=community.name, name_ar=community.name_ar or community.name,
+                city=community.city, category=community.category,
+                visit_duration_minutes=COMMUNITY_VISIT_MINUTES.get(community.category, 60),
+                latitude=community.latitude, longitude=community.longitude, official_url=community.source_url,
+                is_open=True, closure_reason=None, opening_hours=[], ticket_prices=[], is_community=True,
+            )
     notes = list(extra_notes or [])
     valid: list[Attraction] = []
     pace_capacity = PACE_MINUTES[request.pace]
     for attraction_id in requested_ids:
-        place = found.get(attraction_id)
+        place = community_found.get(attraction_id) or found.get(attraction_id)
         if place is None:
-            notes.append(f"{attraction_id} was skipped because it is not in the verified catalog.")
+            notes.append(f"{attraction_id} was skipped because it is not in a local place catalog.")
         elif not place.is_open:
             notes.append(f"{place.name_en} was skipped because it is marked closed: {place.closure_reason or 'closure status'}.")
         elif not request.include_all_cities and place.city.casefold() != request.destination_city.casefold():
@@ -382,6 +479,12 @@ def _build_itinerary(
             )
         else:
             valid.append(place)
+            if getattr(place, "is_community", False):
+                notes.append(
+                    f"{place.name_en} is a community-listed place, not independently verified. "
+                    f"Its {COMMUNITY_VISIT_MINUTES.get(place.category, 60)}-minute visit duration is an estimate; "
+                    "confirm opening hours and any fees before visiting."
+                )
             if place.visit_duration_minutes >= 1440:
                 notes.append(
                     f"{place.name_en} is cataloged as an all-day destination. The plan reserves "
@@ -398,6 +501,7 @@ def _build_itinerary(
     ticket_estimate_complete = True
     ticket_total = 0.0
     has_scheduled_places = False
+    has_community_stops = False
     missing_ticket_categories: list[str] = []
     trip_cost_by_category = {cost.category: cost for cost in request.trip_costs}
     additional_total = sum(cost.amount_egp for cost in request.trip_costs)
@@ -495,9 +599,15 @@ def _build_itinerary(
                 break
             place, start, end, transit, assumed = picked
             has_scheduled_places = True
+            is_community = getattr(place, "is_community", False)
             cost, ticket_complete, missing_classes, price_label = _ticket_cost_for_group(
                 place, request.visitor_group, traveler_counts,
             )
+            if is_community and place.category in {"restaurant", "cafe"}:
+                cost, ticket_complete, missing_classes = 0.0, True, []
+                price_label = "Meal costs are not included; add a traveler estimate if needed"
+            elif is_community:
+                price_label = "Community listing has no verified ticket or entry-fee price"
             if not ticket_complete:
                 ticket_estimate_complete = False
                 missing_ticket_categories.extend(
@@ -509,7 +619,13 @@ def _build_itinerary(
             if request.budget_limit_egp is not None and ticket_total + day_budget + additional_total > request.budget_limit_egp:
                 # Keep the visit: surface the exceeded limit and let the traveler choose.
                 limit_hit = True
-            open_label = "Assumed 09:00–17:00; verify before travel" if assumed else "Verified catalog hours"
+            open_label = (
+                "Community hours unavailable; assumed 09:00–17:00; verify before travel"
+                if is_community else
+                "Assumed 09:00–17:00; verify before travel" if assumed else
+                "Verified catalog hours"
+            )
+            has_community_stops = has_community_stops or is_community
             stops.append(ScheduledStop(
                 stop_order=len(stops) + 1, attraction_id=place.attraction_id,
                 name_en=place.name_en, name_ar=place.name_ar, category=place.category,
@@ -529,6 +645,7 @@ def _build_itinerary(
                 source_url=(place.opening_hours[0].source_url if place.opening_hours else place.official_url),
                 last_verified_at=(place.opening_hours[0].last_verified_at if place.opening_hours else None),
                 estimated_cost_egp=cost,
+                source_type="community" if is_community else "verified_catalog",
                 map_url=(
                     f"https://www.google.com/maps/dir/?api=1&origin={last_place.latitude}%2C{last_place.longitude}"
                     f"&destination={place.latitude}%2C{place.longitude}&travelmode=driving"
@@ -603,8 +720,12 @@ def _build_itinerary(
     if has_scheduled_places:
         line_items.append(BudgetLineItem(
             category="attraction tickets", amount_egp=round(ticket_total, 2),
-            source_type="verified_catalog",
-            note=("Partial: one or more traveler-class prices are missing."
+            source_type="community_unverified" if has_community_stops else "verified_catalog",
+            note=("Includes community places with unknown entry fees; one or more ticket prices are missing."
+                  if has_community_stops and not ticket_estimate_complete else
+                  "Includes community places; entry fees are not independently verified."
+                  if has_community_stops else
+                  "Partial: one or more traveler-class prices are missing."
                   if not ticket_estimate_complete else "Ticket prices from the verified attraction catalog."),
         ))
     for cost_input in request.trip_costs:

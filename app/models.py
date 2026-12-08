@@ -37,6 +37,38 @@ class AttractionPhoto(SQLModel, table=True):
     fetched_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
 
 
+class CommunityPlace(SQLModel, table=True):
+    """Refreshable OpenStreetMap place record; community-sourced, not operationally verified."""
+    __tablename__ = "community_places"
+
+    place_id: str = Field(primary_key=True, index=True)  # OSM type/id, e.g. node/123
+    name: str = Field(index=True)
+    name_ar: Optional[str] = None
+    city: str = Field(index=True)
+    category: str = Field(index=True)  # restaurant, cafe, beach, attraction, historic_site
+    latitude: float
+    longitude: float
+    cuisine: Optional[str] = None
+    opening_hours: Optional[str] = None
+    meals: List[str] = Field(default=[], sa_column=Column(JSON))
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    website: Optional[str] = None
+    source_url: str
+    source_name: str = "OpenStreetMap"
+    source_license: str = "Open Database License (ODbL)"
+    fetched_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+
+
+class SavedCommunityTripPlace(SQLModel, table=True):
+    """Community places saved to a traveler's trip without treating them as verified attractions."""
+    __tablename__ = "saved_community_trip_places"
+
+    session_id: str = Field(foreign_key="conversation_sessions.session_id", primary_key=True)
+    place_id: str = Field(foreign_key="community_places.place_id", primary_key=True)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+
+
 class OpeningHour(SQLModel, table=True):
     __tablename__ = "opening_hours"
 
@@ -146,6 +178,16 @@ class ActiveItinerary(SQLModel, table=True):
     attraction_ids_json: List[str] = Field(default=[], sa_column=Column(JSON))
     itinerary_json: Dict[str, Any] = Field(default={}, sa_column=Column(JSON))
     updated_at: datetime = Field(default_factory=_utcnow, index=True)
+
+
+class PendingTripAction(SQLModel, table=True):
+    """A destructive chat itinerary action awaiting explicit traveler confirmation."""
+    __tablename__ = "pending_trip_actions"
+
+    session_id: str = Field(foreign_key="conversation_sessions.session_id", primary_key=True)
+    action_type: str
+    payload: Dict[str, Any] = Field(default={}, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
 
 
 class ConversationMessage(SQLModel, table=True):

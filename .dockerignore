@@ -1,0 +1,16 @@
+.git
+.venv
+venv
+__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.env
+.env.*
+!.env.example
+*.py[cod]
+*.log
+data/rehlaguide.db
+data/qdrant_db
+data/processed_chunks.json
+ui_ux_photos

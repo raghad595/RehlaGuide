@@ -1,0 +1,69 @@
+name: Release container
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  quality:
+    name: Run project checks before release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LLM_PROVIDER: none
+      DATABASE_PATH: ${{ github.workspace }}/data/rehlaguide.db
+      QDRANT_PATH: ${{ github.workspace }}/data/qdrant_db
+      PYTHONPATH: ${{ github.workspace }}
+      HF_HOME: ${{ runner.temp }}/huggingface
+      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Cache embedding model
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/huggingface
+          key: ${{ runner.os }}-multilingual-e5-small-v1
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+      - name: Build verified catalog
+        run: python data/scripts/ingest_sql.py
+      - name: Build vector index
+        run: python data/scripts/ingest_vectors.py
+      - name: Compile Python
+        run: python -m compileall -q app frontend tests
+      - name: Run tests
+        run: python -m pytest -v
+
+  publish:
+    name: Build and publish versioned image to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: quality
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_IMAGE: ghcr.io/${{ github.repository }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          IMAGE="$(printf '%s' "$GH_IMAGE" | tr '[:upper:]' '[:lower:]')"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GH_ACTOR" --password-stdin
+          docker build --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" .
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"

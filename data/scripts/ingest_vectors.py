@@ -1,7 +1,8 @@
 """Structure-aware bilingual Markdown chunker + Qdrant indexer.
 
 Run (after ingest_sql.py):  PYTHONPATH=. python data/scripts/ingest_vectors.py
-Options:  --skip-index   only build data/processed_chunks.json (no embeddings)
+Options:  --skip-index      only write chunk JSON (no embeddings)
+          --community-only embed the stored OSM community-place snapshot only
 """
 from __future__ import annotations
 
@@ -19,17 +20,23 @@ from sqlmodel import Session, select
 
 from app.core.config import get_settings
 from app.db.database import engine
-from app.models import Attraction
+from app.models import Attraction, CommunityPlace
 from app.services.vector_store import close_qdrant_client, embed_passages, get_qdrant_client
+from app.services.community_vector_store import close_client as close_community_qdrant_client
+from app.services.community_vector_store import get_client as get_community_qdrant_client
 from rag.chunk_documents import parse_attraction_sections
+from rag.chunk_community_places import CommunityChunk, build_community_chunks
 
 DATA_DIR = Path(__file__).resolve().parents[1]
 RAW_MD_DIR = DATA_DIR / "raw_md"
 CHUNKS_JSON = DATA_DIR / "processed_chunks.json"
 QDRANT_PATH = get_settings().qdrant_path
+COMMUNITY_QDRANT_PATH = get_settings().community_qdrant_path
 COLLECTION = get_settings().verified_collection
+COMMUNITY_COLLECTION = "rehlaguide_community_places"
 EMBED_MODEL = get_settings().embed_model
 EXPECTED_CHUNKS_PER_LANG = 3
+COMMUNITY_CHUNKS_JSON = DATA_DIR / "processed_community_chunks.json"
 
 # Canonical sub-section keys, with EN + AR aliases (normalized form).
 SECTION_ALIASES: Dict[str, List[str]] = {
@@ -202,44 +209,114 @@ def index_chunks(chunks: List[Chunk]) -> int:
         close_qdrant_client()
 
 
+def index_community_chunks(chunks: List[CommunityChunk]) -> int:
+    import warnings
+
+    from qdrant_client.models import Distance, PayloadSchemaType, PointStruct, VectorParams
+
+    client = get_community_qdrant_client()
+    try:
+        if not chunks:
+            if client.collection_exists(COMMUNITY_COLLECTION):
+                client.delete_collection(COMMUNITY_COLLECTION)
+            return 0
+        print(f"Embedding {len(chunks)} community place chunks with {EMBED_MODEL} ...")
+        vectors = embed_passages([chunk.text for chunk in chunks], show_progress=True)
+        if client.collection_exists(COMMUNITY_COLLECTION):
+            client.delete_collection(COMMUNITY_COLLECTION)
+        client.create_collection(
+            COMMUNITY_COLLECTION,
+            vectors_config=VectorParams(size=vectors.shape[1], distance=Distance.COSINE),
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            for field in ("place_id", "language", "city", "category", "chunk_type", "trust_tier"):
+                client.create_payload_index(COMMUNITY_COLLECTION, field, PayloadSchemaType.KEYWORD)
+        client.upsert(
+            COMMUNITY_COLLECTION,
+            points=[
+                PointStruct(
+                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, chunk.chunk_id)),
+                    vector=vector.tolist(),
+                    payload={
+                        **asdict(chunk),
+                        "is_verified": False,
+                        "trust_tier": "community",
+                        "source_name": "OpenStreetMap contributors",
+                    },
+                )
+                for chunk, vector in zip(chunks, vectors)
+            ],
+        )
+        return client.count(COMMUNITY_COLLECTION, exact=True).count
+    finally:
+        close_community_qdrant_client()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--skip-index", action="store_true", help="only write processed_chunks.json")
+    ap.add_argument("--skip-index", action="store_true", help="write chunk JSON without embeddings")
+    ap.add_argument(
+        "--community-only", action="store_true",
+        help="chunk/embed community places without rebuilding the verified attraction collection",
+    )
     args = ap.parse_args()
 
     with Session(engine) as session:
-        attractions = {a.attraction_id: a for a in session.exec(select(Attraction)).all()}
-    if not attractions:
+        attractions = {} if args.community_only else {
+            a.attraction_id: a for a in session.exec(select(Attraction)).all()
+        }
+        community_places = session.exec(select(CommunityPlace)).all()
+    if not args.community_only and not attractions:
         print("ERROR: no attractions in SQLite - run data/scripts/ingest_sql.py first.")
         return 1
 
-    chunks, errors = build_chunks(attractions)
-    CHUNKS_JSON.write_text(
-        json.dumps([asdict(c) for c in chunks], ensure_ascii=False, indent=2), encoding="utf-8"
+    community_chunks = build_community_chunks(community_places)
+    COMMUNITY_CHUNKS_JSON.write_text(
+        json.dumps([asdict(chunk) for chunk in community_chunks], ensure_ascii=False, indent=2),
+        encoding="utf-8",
     )
+    city_counts = Counter(place.city for place in community_places)
+    print("=== Community place chunking ===")
+    print(f"  SQLite places: {len(community_places)} across {len(city_counts)} destinations")
+    print(f"  Chunks: {len(community_chunks)} (2 languages × 2 focused chunks per place)")
+    print(f"  Wrote {COMMUNITY_CHUNKS_JSON.relative_to(DATA_DIR.parent)}")
 
-    print("=== Chunking diagnostic report ===")
-    by_file: Dict[str, Counter] = defaultdict(Counter)
-    for c in chunks:
-        by_file[c.source_file][c.language] += 1
-    print(f"  {'file':<48} {'en':>4} {'ar':>4}")
-    for name in sorted(by_file):
-        print(f"  {name:<48} {by_file[name]['en']:>4} {by_file[name]['ar']:>4}")
-    lang_totals = Counter(c.language for c in chunks)
-    expected = len(attractions) * 2 * EXPECTED_CHUNKS_PER_LANG
-    print(f"  TOTAL chunks: {len(chunks)} (en={lang_totals['en']}, ar={lang_totals['ar']}); "
-          f"expected {expected} = {len(attractions)} attractions x 2 languages x 3")
-    print(f"  Wrote {CHUNKS_JSON.relative_to(DATA_DIR.parent)}")
+    chunks: List[Chunk] = []
+    if not args.community_only:
+        chunks, errors = build_chunks(attractions)
+        CHUNKS_JSON.write_text(
+            json.dumps([asdict(c) for c in chunks], ensure_ascii=False, indent=2), encoding="utf-8"
+        )
 
-    if errors:
-        print(f"\n{len(errors)} ERROR(S):")
-        for e in errors:
-            print(f"  ERROR {e}")
-        return 1
+        print("=== Chunking diagnostic report ===")
+        by_file: Dict[str, Counter] = defaultdict(Counter)
+        for c in chunks:
+            by_file[c.source_file][c.language] += 1
+        print(f"  {'file':<48} {'en':>4} {'ar':>4}")
+        for name in sorted(by_file):
+            print(f"  {name:<48} {by_file[name]['en']:>4} {by_file[name]['ar']:>4}")
+        lang_totals = Counter(c.language for c in chunks)
+        expected = len(attractions) * 2 * EXPECTED_CHUNKS_PER_LANG
+        print(f"  TOTAL chunks: {len(chunks)} (en={lang_totals['en']}, ar={lang_totals['ar']}); "
+              f"expected {expected} = {len(attractions)} attractions x 2 languages x 3")
+        print(f"  Wrote {CHUNKS_JSON.relative_to(DATA_DIR.parent)}")
+
+        if errors:
+            print(f"\n{len(errors)} ERROR(S):")
+            for e in errors:
+                print(f"  ERROR {e}")
+            return 1
 
     if not args.skip_index:
-        n = index_chunks(chunks)
-        print(f"  Qdrant collection '{COLLECTION}' at {QDRANT_PATH.relative_to(DATA_DIR.parent)}: {n} points")
+        if not args.community_only:
+            n = index_chunks(chunks)
+            print(f"  Qdrant collection '{COLLECTION}' at {QDRANT_PATH.relative_to(DATA_DIR.parent)}: {n} points")
+        community_count = index_community_chunks(community_chunks)
+        print(
+            f"  Qdrant collection '{COMMUNITY_COLLECTION}' at "
+            f"{COMMUNITY_QDRANT_PATH.relative_to(DATA_DIR.parent)}: {community_count} points"
+        )
     return 0
 
 

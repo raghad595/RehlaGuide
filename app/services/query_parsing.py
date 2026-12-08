@@ -78,16 +78,16 @@ CITY_ALIASES: Dict[str, List[str]] = {
 
 CATEGORY_KEYWORDS: Dict[str, List[str]] = {
     # stem (matched case-insensitively inside DB category names) -> query keywords
-    "museum": ["museum", "museums", "متحف", "متاحف"],
+    "museum": ["museum", "museums", "history", "historical", "historic", "تاريخ", "تاريخي", "تاريخية", "متحف", "متاحف"],
     "archaeolog": ["temple", "temples", "tomb", "tombs", "archaeological", "ruins", "ancient site",
-                   "ancient sites", "معبد", "معابد", "مقبرة", "مقابر", "أثري", "أثرية", "آثار"],
-    "fort": ["citadel", "citadels", "fort", "fortress", "castle", "قلعة", "قلاع"],
-    "national park": ["national park", "national parks", "nature reserve", "protected area", "محمية", "محميات"],
-    "religious": ["monastery", "church", "religious", "دير", "كنيسة", "ديني", "دينية"],
+                   "ancient sites", "history", "historical", "historic", "تاريخ", "تاريخي", "تاريخية", "معبد", "معابد", "مقبرة", "مقابر", "أثري", "أثرية", "آثار"],
+    "fort": ["citadel", "citadels", "fort", "fortress", "castle", "history", "historical", "historic", "تاريخ", "تاريخي", "تاريخية", "قلعة", "قلاع"],
+    "national park": ["national park", "national parks", "nature", "nature reserve", "protected area", "طبيعة", "محمية", "محميات"],
+    "religious": ["monastery", "church", "religious", "history", "historical", "historic", "تاريخ", "تاريخي", "تاريخية", "دير", "كنيسة", "ديني", "دينية"],
     "oasis": ["oasis", "oases", "واحة", "واحات"],
-    "resort": ["resort", "resorts", "beach", "beaches", "منتجع", "شاطئ", "شواطئ"],
+    "resort": ["resort", "resorts", "beach", "beaches", "coast", "coastal", "شاطئ", "شواطئ", "ساحل", "منتجع", "منتجعات"],
     "library": ["library", "libraries", "مكتبة", "مكتبات"],
-    "landmark": ["landmark", "landmarks", "bridge", "كوبري", "جسر"],
+    "landmark": ["landmark", "landmarks", "bridge", "history", "historical", "historic", "تاريخ", "تاريخي", "تاريخية", "كوبري", "جسر"],
 }
 
 _WORD_NUM = {"one": 1, "an": 1, "a": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}

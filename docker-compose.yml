@@ -1,0 +1,69 @@
+services:
+  init-data:
+    build: .
+    command: >
+      sh -c "if [ -f /data/.initialized ]; then
+               echo 'RehlaGuide data volume is already initialized';
+             else
+               python data/scripts/ingest_sql.py &&
+               python data/scripts/ingest_vectors.py &&
+               python data/scripts/ingest_wikidata.py &&
+               touch /data/.initialized;
+             fi"
+    environment:
+      DATABASE_PATH: /data/rehlaguide.db
+      QDRANT_PATH: /data/qdrant_db
+      HF_HOME: /model-cache
+    volumes:
+      - rehlaguide-data:/data
+      - rehlaguide-models:/model-cache
+    restart: "no"
+
+  api:
+    build: .
+    command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      DATABASE_PATH: /data/rehlaguide.db
+      QDRANT_PATH: /data/qdrant_db
+      HF_HOME: /model-cache
+      LLM_PROVIDER: ${LLM_PROVIDER:-none}
+      API_ACCESS_KEY: ${API_ACCESS_KEY:-}
+      ADMIN_ACCESS_KEY: ${ADMIN_ACCESS_KEY:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - rehlaguide-data:/data
+      - rehlaguide-models:/model-cache
+    depends_on:
+      init-data:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+
+  streamlit:
+    build: .
+    command: python -m streamlit run frontend/streamlit.py --server.address 0.0.0.0 --server.port 8501
+    environment:
+      DATABASE_PATH: /data/rehlaguide.db
+      QDRANT_PATH: /data/qdrant_db
+      HF_HOME: /model-cache
+      LLM_PROVIDER: ${LLM_PROVIDER:-none}
+      ADMIN_ACCESS_KEY: ${ADMIN_ACCESS_KEY:-}
+      API_BASE_URL: http://api:8000
+      API_ACCESS_KEY: ${API_ACCESS_KEY:-}
+    ports:
+      - "8501:8501"
+    volumes:
+      - rehlaguide-data:/data
+      - rehlaguide-models:/model-cache
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  rehlaguide-data:
+  rehlaguide-models:

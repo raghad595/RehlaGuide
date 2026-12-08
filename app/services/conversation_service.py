@@ -142,7 +142,12 @@ def send_message(db: Session, request: ChatRequest) -> ChatResponse:
 
     # Cache only standalone questions without profile context. Pronoun/follow-up queries
     # are routed through the agent so prior attraction references always participate.
-    cache_eligible = profile is None and not agent_service.is_context_dependent(request.message)
+    cache_eligible = (
+        profile is None
+        and not agent_service.is_context_dependent(request.message)
+        and not agent_service.is_itinerary_action(request.message)
+        and not agent_service.is_community_places_request(request.message)
+    )
     key = rag_service.cache_key(request.message, language)
     cached = rag_service.cache_get(key) if cache_eligible else None
 
@@ -167,12 +172,14 @@ def send_message(db: Session, request: ChatRequest) -> ChatResponse:
             intent=outcome.intent,
             assistant_message=outcome.answer,
             referenced_attractions=result.attractions,
-            data_tier_used=result.tier,
+            referenced_places=outcome.referenced_places,
+            data_tier_used=outcome.data_tier_used or result.tier,
             supplementary_sources=result.unverified_sources(),
             llm_provider=outcome.provider,
             cache_hit=False,
             latency_ms=0,
             tool_calls=outcome.tool_calls,
+            itinerary=outcome.itinerary,
         )
         if cache_eligible:
             rag_service.cache_put(key, response, result.attraction_ids)
@@ -210,7 +217,7 @@ def send_message(db: Session, request: ChatRequest) -> ChatResponse:
             {"name_en": place.name_en or "", "name_ar": place.name_ar or ""}
             for place in response.supplementary_sources
             if place.name_en or place.name_ar
-        ],
+        ] + response.referenced_places,
         tool_calls_json=response.tool_calls,
     ))
     conversation.updated_at = _now()

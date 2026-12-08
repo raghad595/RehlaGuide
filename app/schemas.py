@@ -90,6 +90,7 @@ class ScheduledStop(BaseModel):
     completed_at: Optional[datetime] = None
     ticket_estimate_complete: bool = True
     missing_ticket_classes: List[str] = Field(default_factory=list)
+    source_type: Literal["verified_catalog", "community"] = "verified_catalog"
 
 
 class TravelerCounts(BaseModel):
@@ -120,7 +121,7 @@ class TripCostInput(BaseModel):
 class BudgetLineItem(BaseModel):
     category: str
     amount_egp: float
-    source_type: Literal["verified_catalog", "traveler_input"]
+    source_type: Literal["verified_catalog", "community_unverified", "traveler_input"]
     source_url: Optional[str] = None
     note: Optional[str] = None
 
@@ -250,7 +251,7 @@ class SavedTripPlaceResponse(BaseModel):
 
 # --- 3. CONVERSATIONAL & REPLANNING CONTRACTS (/api/v1/chat) ---
 
-DataTier = Literal["verified", "unverified_fallback", "none"]
+DataTier = Literal["verified", "unverified_fallback", "community", "none"]
 
 
 class ChatRequest(BaseModel):
@@ -313,10 +314,11 @@ class UnverifiedSource(BaseModel):
 class ChatResponse(BaseModel):
     session_id: str
     detected_language: Literal["en", "ar"]
-    intent: Literal["qa_factual", "plan_itinerary", "modify_itinerary", "clarification"]
+    intent: Literal["qa_factual", "plan_itinerary", "modify_itinerary", "clarification", "greeting"]
     assistant_message: str
     itinerary: Optional[ItineraryResponse] = None
     referenced_attractions: List[AttractionDetailResponse] = []
+    referenced_places: List[Dict[str, str]] = Field(default_factory=list)
     data_tier_used: DataTier = "verified"
     supplementary_sources: List[UnverifiedSource] = []
     llm_provider: str = "deterministic"
@@ -346,3 +348,60 @@ class AnalyticsSummaryResponse(BaseModel):
     event_type_distribution: Dict[str, int]
     top_cities: List[CityCount]
     top_attractions: List[AttractionCount]
+
+
+class RestaurantSummary(BaseModel):
+    osm_id: str
+    name: str
+    city: str
+    category: Literal["restaurant", "cafe", "fast_food", "food_court"]
+    cuisine: Optional[str] = None
+    latitude: float
+    longitude: float
+    address: Optional[str] = None
+    opening_hours: Optional[str] = None
+    phone: Optional[str] = None
+    website: Optional[str] = None
+    source_url: str
+    fetched_at: datetime
+    is_verified: Literal[False] = False
+
+
+class RestaurantSearchResponse(BaseModel):
+    city: str
+    results: List[RestaurantSummary]
+    fetched_at: datetime
+    source_name: str = "OpenStreetMap contributors"
+    attribution_url: str = "https://www.openstreetmap.org/copyright"
+    attribution_text: str = "© OpenStreetMap contributors"
+
+
+class CommunityPlaceSummary(BaseModel):
+    place_id: str
+    name: str
+    name_ar: Optional[str] = None
+    city: str
+    category: Literal["restaurant", "cafe", "beach", "attraction", "historic_site"]
+    cuisine: Optional[str] = None
+    latitude: float
+    longitude: float
+    address: Optional[str] = None
+    opening_hours: Optional[str] = None
+    meals: List[str] = Field(default_factory=list)
+    phone: Optional[str] = None
+    website: Optional[str] = None
+    source_url: str
+    source_name: str = "OpenStreetMap contributors"
+    source_license: str = "Open Database License (ODbL)"
+    fetched_at: datetime
+    is_verified: Literal[False] = False
+
+
+class CommunityPlaceSearchResponse(BaseModel):
+    city: str
+    results: List[CommunityPlaceSummary]
+    fetched_at: datetime
+    stale: bool = False
+    source_name: str = "OpenStreetMap contributors"
+    attribution_url: str = "https://www.openstreetmap.org/copyright"
+    attribution_text: str = "© OpenStreetMap contributors"

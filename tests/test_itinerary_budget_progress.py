@@ -1,4 +1,4 @@
-r"""Thirty focused cases for party tickets, trip costs, and progress-aware replanning.
+r"""Forty focused cases for party tickets, trip costs, and progress-aware replanning.
 
 Run from the repository root with:
     .venv\Scripts\python.exe -m pytest -v tests\test_itinerary_budget_progress.py
@@ -286,5 +286,88 @@ def test_replan_does_not_restore_excluded_places_from_saved_list(db):
         exclude_attraction_ids=stop_ids, replan_from_date=date(2026, 12, 4),
     ))
     assert _stop_ids(result) == []
+
+
+def test_party_with_zero_travelers_is_rejected():
+    with pytest.raises(ValidationError):
+        TravelerCounts()
+
+
+def test_adult_ticket_cost_scales_with_party_size(db):
+    plan = itinerary_service.generate(db, _request(
+        _sid(), attraction_ids=["GIZ001"], traveler_counts={"adults": 3},
+    ))
+    stop = next(stop for day in plan.days for stop in day.stops)
+    assert stop.estimated_cost_egp == pytest.approx(3 * 700)
+
+
+def test_budget_is_complete_when_ticket_and_all_optional_categories_are_entered(db):
+    costs = [TripCostInput(category=category, amount_egp=0) for category in ("transport", "meals", "lodging")]
+    plan = itinerary_service.generate(db, _request(
+        _sid(), attraction_ids=["GIZ001"], traveler_counts={"adults": 1}, trip_costs=costs,
+    ))
+    assert plan.budget_breakdown.total_complete is True
+    assert plan.budget_breakdown.missing_categories == []
+
+
+def test_zero_cost_is_kept_as_an_explicit_budget_line(db):
+    plan = itinerary_service.generate(db, _request(
+        _sid(), attraction_ids=["GIZ001"], trip_costs=[{"category": "transport", "amount_egp": 0}],
+    ))
+    assert plan.budget_breakdown.transport_egp == 0
+    assert any(item.category == "transport" and item.amount_egp == 0
+               for item in plan.budget_breakdown.line_items)
+
+
+def test_missing_under_six_price_is_not_assumed_free():
+    ticket = SimpleNamespace(
+        price_for_locals_raw="Adult: EGP 50", price_for_foreigners_raw="Adult: EGP 500",
+        price_locals_egp=50, price_foreigners_egp=500,
+        children_ticket_price_raw="", free_entry_cases="",
+    )
+    assert _class_price(ticket, "foreigners", "child_under_6")[0] is None
+
+
+def test_child_six_to_twelve_explicit_price_is_used():
+    ticket = SimpleNamespace(
+        price_for_locals_raw="Adult: EGP 50", price_for_foreigners_raw="Adult: EGP 500",
+        price_locals_egp=50, price_foreigners_egp=500,
+        children_ticket_price_raw="EGP 120 (Ages 6-12)", free_entry_cases="",
+    )
+    assert _class_price(ticket, "foreigners", "child_6_12")[0] == 120
+
+
+def test_unmarking_progress_clears_completed_timestamp(db):
+    session_id = _sid()
+    plan = itinerary_service.generate(db, _request(session_id, attraction_ids=["GIZ001"]))
+    stop_id = _stop_ids(_data(plan))[0]
+    itinerary_service.update_progress(db, session_id, ItineraryProgressUpdate(completed_attraction_ids=[stop_id]))
+    cleared = itinerary_service.update_progress(db, session_id, ItineraryProgressUpdate())
+    assert cleared.completed_attraction_ids == [] and cleared.completed_stops == []
+    assert all(not stop.completed and stop.completed_at is None for day in cleared.days for stop in day.stops)
+
+
+def test_progress_update_is_visible_after_reading_active_plan(db):
+    session_id = _sid()
+    plan = itinerary_service.generate(db, _request(session_id, attraction_ids=["GIZ001"]))
+    stop_id = _stop_ids(_data(plan))[0]
+    itinerary_service.update_progress(db, session_id, ItineraryProgressUpdate(completed_attraction_ids=[stop_id]))
+    reread = itinerary_service.get_active(db, session_id)
+    assert reread.completed_attraction_ids == [stop_id]
+
+
+def test_replan_requires_an_existing_itinerary(db):
+    with pytest.raises(ValueError, match="Generate one first"):
+        itinerary_service.replan(db, _sid(), ItineraryReplanRequest())
+
+
+def test_explicit_current_coordinates_change_first_stop_travel_estimate(db):
+    session_id = _sid()
+    itinerary_service.generate(db, _request(session_id, attraction_ids=["GIZ001"], trip_days=2))
+    plan = itinerary_service.replan(db, session_id, ItineraryReplanRequest(
+        replan_from_date=date(2026, 12, 4), current_latitude=30.3, current_longitude=31.5,
+    ))
+    stop = next(stop for day in plan.days for stop in day.stops)
+    assert stop.transit_from_prev_minutes > 0
 
 
